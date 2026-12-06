@@ -181,6 +181,17 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
   });
   assert.equal(roleInjectionResponse.status, 400);
 
+  const identityInjectionResponse = await request(runningServer, "/api/auth/login", {
+    method: "POST",
+    body: {
+      email: "ada@example.com",
+      password: ACCOUNT_PASSWORD,
+      role: "admin",
+      userId: "000000000000000000000001",
+    },
+  });
+  assert.equal(identityInjectionResponse.status, 400);
+
   const oversizedBcryptPasswordResponse = await request(runningServer, "/api/auth/register", {
     method: "POST",
     body: {
@@ -226,6 +237,7 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
   assert.equal(auditEvents[0].hash, calculateAuditHash(auditEvents[0]));
   const auditJson = JSON.stringify(auditEvents[0]);
   assert.equal(auditJson.includes(ACCOUNT_PASSWORD), false);
+  assert.equal(auditJson.includes(SESSION_SECRET), false);
   assert.equal(auditJson.includes(firstCookie.split("=")[1]), false);
 
   const firstProfileResponse = await request(runningServer, "/api/auth/me", {
