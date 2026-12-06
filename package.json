@@ -1,0 +1,21 @@
+{
+  "name": "trustvault",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently --kill-others \"npm run dev --workspace @trustvault/client\" \"npm run dev --workspace @trustvault/server\"",
+    "build": "npm run build --workspace @trustvault/client",
+    "start": "npm run start --workspace @trustvault/server",
+    "test": "npm run test --workspace @trustvault/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
