@@ -1,21 +1,102 @@
 const path = require("node:path");
 require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 
-const createApp = require("./app");
+const { MongoStore } = require("connect-mongo");
+const { MongoClient } = require("mongodb");
+const { RateLimiterMongo } = require("rate-limiter-flexible");
+const { createApp } = require("./app");
+const { initializeDatabase } = require("./database");
 
-const port = Number(process.env.PORT) || 3000;
-const server = createApp().listen(port, () => {
-  console.log(`TrustVault API listening on http://127.0.0.1:${port}`);
-});
+async function start() {
+  const mongoUri = process.env.MONGODB_URI;
+  const dbName = process.env.MONGODB_DB_NAME;
+  const sessionSecret = process.env.SESSION_SECRET;
+  const port = Number(process.env.PORT) || 3000;
 
-function shutdown() {
-  server.close((error) => {
-    if (error) {
-      console.error("Failed to close the HTTP server cleanly.", error);
-      process.exitCode = 1;
+  if (!mongoUri || !dbName) {
+    throw new Error("MONGODB_URI and MONGODB_DB_NAME must be configured");
+  }
+  if (typeof sessionSecret !== "string" || Buffer.byteLength(sessionSecret, "utf8") < 32) {
+    throw new Error("SESSION_SECRET must contain at least 32 bytes");
+  }
+
+  const client = new MongoClient(mongoUri);
+  let sessionStore;
+  try {
+    await client.connect();
+    const db = client.db(dbName);
+    await initializeDatabase(db);
+
+    sessionStore = MongoStore.create({
+      client,
+      dbName,
+      collectionName: "sessions",
+      ttl: 12 * 60 * 60,
+      autoRemove: "native",
+    });
+    const loginLimiter = new RateLimiterMongo({
+      storeClient: client,
+      dbName,
+      tableName: "login_rate_limits",
+      keyPrefix: "login",
+      points: 5,
+      duration: 15 * 60,
+      disableIndexesCreation: true,
+    });
+    await loginLimiter.createIndexes();
+
+    const app = createApp({
+      client,
+      db,
+      loginLimiter,
+      sessionStore,
+      sessionSecret,
+      production: process.env.NODE_ENV === "production",
+    });
+    const server = await new Promise((resolve, reject) => {
+      const httpServer = app.listen(port, () => resolve(httpServer));
+      httpServer.once("error", reject);
+    });
+
+    console.log(`TrustVault API listening on port ${port}`);
+    return { client, server, sessionStore };
+  } catch (error) {
+    try {
+      if (sessionStore) {
+        await sessionStore.close();
+      } else {
+        await client.close();
+      }
+    } catch (cleanupError) {
+      console.error("Failed to close MongoDB after startup failed.", cleanupError);
     }
-  });
+    throw error;
+  }
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+start().then(({ server, sessionStore }) => {
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    server.close(async (error) => {
+      if (error) {
+        console.error("Failed to close the HTTP server cleanly.", error);
+        process.exitCode = 1;
+      }
+      try {
+        await sessionStore.close();
+      } catch (closeError) {
+        console.error("Failed to close the MongoDB session store.", closeError);
+        process.exitCode = 1;
+      }
+    });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}).catch((error) => {
+  console.error("TrustVault startup failed.", error);
+  process.exitCode = 1;
+});

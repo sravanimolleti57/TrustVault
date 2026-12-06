@@ -1,16 +1,52 @@
 const express = require("express");
+const session = require("express-session");
 const helmet = require("helmet");
+const { SESSION_COOKIE_NAME } = require("./auth/middleware");
+const { createAuthRouter } = require("./auth/routes");
 
-function createApp() {
+const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+function createSessionCookieOptions(production) {
+  return {
+    httpOnly: true,
+    secure: production,
+    sameSite: "lax",
+    path: "/",
+    maxAge: SESSION_MAX_AGE_MS,
+  };
+}
+
+function createApp({ client, db, loginLimiter, sessionStore, sessionSecret, production }) {
+  if (!client || !db || !loginLimiter || !sessionStore) {
+    throw new Error("Authentication services must be configured before creating the app");
+  }
+  if (typeof sessionSecret !== "string" || Buffer.byteLength(sessionSecret, "utf8") < 32) {
+    throw new Error("SESSION_SECRET must contain at least 32 bytes");
+  }
+
   const app = express();
+  const cookieOptions = createSessionCookieOptions(Boolean(production));
 
+  app.set("trust proxy", production ? 1 : false);
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(express.json({ limit: "16kb" }));
+  app.use(session({
+    name: SESSION_COOKIE_NAME,
+    secret: sessionSecret,
+    store: sessionStore,
+    resave: false,
+    saveUninitialized: false,
+    cookie: cookieOptions,
+  }));
 
   app.get("/api/health", (_request, response) => {
     response.status(200).json({ status: "ok" });
   });
+  app.use(
+    "/api/auth",
+    createAuthRouter({ client, db, loginLimiter, cookieOptions }),
+  );
 
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found" });
@@ -21,10 +57,16 @@ function createApp() {
     if (response.headersSent) {
       return next(error);
     }
+    if (error.type === "entity.parse.failed") {
+      return response.status(400).json({ error: "Invalid JSON request body" });
+    }
+    if (error.type === "entity.too.large") {
+      return response.status(413).json({ error: "Request body is too large" });
+    }
     return response.status(500).json({ error: "Internal server error" });
   });
 
   return app;
 }
 
-module.exports = createApp;
+module.exports = { createApp, createSessionCookieOptions };
