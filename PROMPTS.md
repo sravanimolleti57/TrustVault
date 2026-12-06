@@ -43,3 +43,11 @@ Entries use the date the prompt was received and link to an actual related commi
 - **Incorrect or incomplete:** None identified at this stage; the scaffold still requires installation, tests, and a verified push.
 - **Correction:** Run the scaffold checks, record their actual outcomes, then commit and verify the push.
 - **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
+
+### 6. Phase 2: secure authentication
+
+- **Prompt:** Implement registration, duplicate-email handling, bcrypt, persistent server-side sessions with secure cookies, authentication middleware and `user`/`admin` roles, login rate limiting, input validation, session regeneration, logout invalidation, exactly-once successful-login audit events without credentials, responsive login/registration pages, tests, and documentation; do not start uploads before auth tests pass.
+- **Generated:** Added the MongoDB-backed authentication API and limiter, bcrypt hashing, role-aware middleware, transactional hash-chained login events, an integration suite using a replica-set test database, and responsive login, registration, and account screens.
+- **Incorrect or incomplete:** The first integration run used the wrong CommonJS import shape for `connect-mongo`; a later cookie test made a production `Secure` cookie request over plain HTTP, so no cookie was emitted.
+- **Correction:** Used the package's named `MongoStore` export, closed test database connections on setup failures, and simulated the trusted HTTPS proxy header in integration tests. The final auth suite, client build, and dependency audit passed.
+- **Related commits:** [623c35c](https://github.com/sravanimolleti57/TrustVault/commit/623c35c6fe1c07e3f343844d04cb0943103b2e60) (backend), [cde0a89](https://github.com/sravanimolleti57/TrustVault/commit/cde0a89afc9cb2011250fdc21bbdb29fe499387b) (responsive UI), and [6882f94](https://github.com/sravanimolleti57/TrustVault/commit/6882f94a1024db06a8a5980c55af00ba47103a56) (secret and identity-injection tests).
