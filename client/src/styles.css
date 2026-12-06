@@ -1,23 +1,209 @@
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
-  color: #17233c;
-  background: #f5f7fb;
+  color: #1d2b45;
+  background: #f7f8fc;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
 }
 
 body {
   min-width: 320px;
   min-height: 100vh;
-  background:
-    radial-gradient(ellipse at 85% 15%, rgba(13, 110, 253, 0.08), transparent 40%),
-    #f5f7fb;
+  margin: 0;
+  background: #f7f8fc;
 }
 
-.trustvault-card {
-  max-width: 680px;
-  padding: clamp(2rem, 7vw, 4.5rem);
-  border: 1px solid rgba(23, 35, 60, 0.08);
-  border-radius: 1.5rem;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 1.5rem 4rem rgba(23, 35, 60, 0.08);
+button,
+input {
+  font: inherit;
+}
+
+.auth-layout {
+  display: grid;
+  grid-template-columns: minmax(360px, 0.9fr) minmax(400px, 1.1fr);
+  min-height: 100vh;
+}
+
+.auth-brand {
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(2.5rem, 6vw, 6rem);
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 15% 85%, rgba(52, 126, 255, 0.3), transparent 42%),
+    linear-gradient(145deg, #102247, #10172c 75%);
+}
+
+.auth-brand::after {
+  position: absolute;
+  right: -9rem;
+  bottom: -11rem;
+  width: 28rem;
+  height: 28rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2.5rem rgba(255, 255, 255, 0.025),
+    0 0 0 5rem rgba(255, 255, 255, 0.025);
+  content: "";
+}
+
+.brand-link,
+.mobile-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: inherit;
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+.brand-mark {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.85rem;
+  letter-spacing: 0;
+}
+
+.brand-copy {
+  position: relative;
+  z-index: 1;
+  max-width: 33rem;
+  margin: auto 0;
+  padding: 4rem 0;
+}
+
+.brand-eyebrow {
+  color: #a9c5ff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.brand-copy h1 {
+  max-width: 10ch;
+  margin: 1.2rem 0;
+  font-size: clamp(2.8rem, 5vw, 4.7rem);
+  font-weight: 700;
+  letter-spacing: -0.065em;
+  line-height: 1.02;
+}
+
+.brand-copy p {
+  max-width: 28rem;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 1.05rem;
+  line-height: 1.75;
+}
+
+.brand-footer,
+.auth-footer {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.8rem;
+}
+
+.auth-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1.5rem, 5vw, 4rem);
+}
+
+.mobile-brand {
+  align-self: flex-start;
+  margin-bottom: 2rem;
+  color: #1d2b45;
+}
+
+.mobile-brand .brand-mark {
+  border-color: #dce5f4;
+  background: #eaf0fb;
+  color: #1d4ed8;
+}
+
+.auth-card {
+  width: min(100%, 28rem);
+  padding: clamp(1.6rem, 4vw, 2.5rem);
+  border: 1px solid #e8ebf2;
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 1.5rem 4rem rgba(24, 43, 76, 0.08);
+}
+
+.auth-card h2 {
+  color: #17243d;
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.auth-card .form-label {
+  color: #35425a;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.auth-card .form-control {
+  min-height: 3rem;
+  border-color: #dce2ed;
+  border-radius: 0.65rem;
+}
+
+.auth-card .form-control:focus {
+  border-color: #7899e8;
+  box-shadow: 0 0 0 0.22rem rgba(56, 103, 210, 0.14);
+}
+
+.auth-submit {
+  min-height: 3rem;
+  border-radius: 0.65rem;
+  background: #234cb7;
+  font-weight: 600;
+}
+
+.auth-submit:hover,
+.auth-submit:focus-visible {
+  background: #193d9d;
+}
+
+.auth-link {
+  color: #234cb7;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.auth-link:hover {
+  color: #173681;
+  text-decoration: underline;
+}
+
+.auth-footer {
+  margin-top: 1.5rem;
+  color: #7a8497;
+}
+
+@media (max-width: 991.98px) {
+  .auth-layout {
+    display: block;
+  }
+
+  .auth-main {
+    min-height: 100vh;
+  }
+
+  .auth-footer {
+    margin-top: 1.25rem;
+  }
 }
