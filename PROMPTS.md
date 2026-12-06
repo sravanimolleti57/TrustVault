@@ -1,6 +1,6 @@
 # Prompt log
 
-Entries use the date the prompt was received. The actual related commit reference is added after the corresponding change has been committed.
+Entries use the date the prompt was received and link to an actual related commit.
 
 ## 2026-12-06
 
@@ -10,7 +10,7 @@ Entries use the date the prompt was received. The actual related commit referenc
 - **Generated:** Inspected the project folder and Git configuration before proposing any changes.
 - **Incorrect or incomplete:** The folder was empty and had no Git repository, remote, or verifiable GitHub CLI authentication, so implementation and pushing could not begin.
 - **Correction:** Requested the repository URL, verified the supplied repository, and obtained explicit authorization to proceed with a public repository.
-- **Related commit:** Pending the initial scaffold commit.
+- **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
 
 ### 2. Authorization and audit requirements
 
@@ -18,7 +18,7 @@ Entries use the date the prompt was received. The actual related commit referenc
 - **Generated:** Recorded these as mandatory security requirements for the staged implementation.
 - **Incorrect or incomplete:** The initial scaffold has no authentication, document, sharing, or audit functionality and cannot yet demonstrate those guarantees.
 - **Correction:** The scaffold documentation explicitly states those controls are unimplemented and makes no security claim for document handling; implementation and focused tests remain required in later approved phases.
-- **Related commit:** Pending the initial scaffold commit.
+- **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
 
 ### 3. Repository setup
 
@@ -26,7 +26,7 @@ Entries use the date the prompt was received. The actual related commit referenc
 - **Generated:** Checked the repository and confirmed it exists and is empty.
 - **Incorrect or incomplete:** The repository was public, contrary to the initial private-until-deadline instruction.
 - **Correction:** Asked the user to resolve the conflict; the user explicitly authorized public commits and pushes, overriding that earlier requirement.
-- **Related commit:** Pending the initial scaffold commit.
+- **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
 
 ### 4. Public repository choice
 
@@ -34,7 +34,7 @@ Entries use the date the prompt was received. The actual related commit referenc
 - **Generated:** Asked for confirmation because this conflicted with the initial private-until-deadline requirement.
 - **Incorrect or incomplete:** The short response did not clearly establish whether the user authorized publishing code despite the original requirement.
 - **Correction:** Requested explicit confirmation; the user authorized public commits and pushes.
-- **Related commit:** Pending the initial scaffold commit.
+- **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
 
 ### 5. Public commit authorization
 
@@ -42,4 +42,4 @@ Entries use the date the prompt was received. The actual related commit referenc
 - **Generated:** Proceeded with the initial local Git setup and project scaffold.
 - **Incorrect or incomplete:** None identified at this stage; the scaffold still requires installation, tests, and a verified push.
 - **Correction:** Run the scaffold checks, record their actual outcomes, then commit and verify the push.
-- **Related commit:** Pending the initial scaffold commit.
+- **Related commit:** [035d32f](https://github.com/sravanimolleti57/TrustVault/commit/035d32f7200365ab3505d09275953a17a68e82f6)
