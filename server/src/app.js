@@ -10,6 +10,7 @@ const {
 const { DocumentAuthorizationError } = require("./authorization/documents");
 const { SESSION_COOKIE_NAME } = require("./auth/middleware");
 const { createAuthRouter } = require("./auth/routes");
+const { createAuditRouter } = require("./audit/routes");
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
@@ -62,6 +63,7 @@ function createApp({
     "/api/auth",
     createAuthRouter({ client, db, loginLimiter, cookieOptions }),
   );
+  app.use("/api/audit", createAuditRouter({ db, cookieOptions }));
   app.use(
     "/api/documents",
     createDocumentRouter({

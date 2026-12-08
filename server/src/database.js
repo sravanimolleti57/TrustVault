@@ -9,6 +9,14 @@ async function initializeDatabase(db) {
     { sequence: 1 },
     { unique: true, name: "audit_events_sequence_unique" },
   );
+  await db.collection("audit_events").createIndex(
+    { eventId: 1 },
+    {
+      unique: true,
+      sparse: true,
+      name: "audit_events_event_id_unique",
+    },
+  );
   await db.collection("documents").createIndex(
     { ownerId: 1, uploadedAt: -1 },
     { name: "documents_owner_uploaded_at" },

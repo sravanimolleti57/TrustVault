@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { GENESIS_HASH, hashAuditEvent } = require("./chain");
 
 async function appendAuditEventInTransaction({
@@ -19,6 +20,7 @@ async function appendAuditEventInTransaction({
   }
 
   const event = {
+    eventId: randomUUID(),
     sequence: state.sequence + 1,
     actorId: String(actorId),
     action,

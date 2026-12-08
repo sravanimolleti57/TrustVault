@@ -9,7 +9,11 @@ const { MongoClient, ObjectId } = require("mongodb");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const { RateLimiterMongo } = require("rate-limiter-flexible");
 const { createApp } = require("../src/app");
-const { hashAuditEvent } = require("../src/audit/chain");
+const {
+  GENESIS_HASH,
+  hashAuditEvent,
+  verifyAuditChain,
+} = require("../src/audit/chain");
 const { initializeDatabase } = require("../src/database");
 const { resolveStorageDirectory } = require("../src/documents");
 
@@ -718,5 +722,251 @@ test("document storage configuration rejects frontend and public directories", (
   assert.throws(
     () => resolveStorageDirectory(path.join(repositoryRoot, "dist", "uploads")),
     /outside public and frontend directories/,
+  );
+});
+
+test("audit trail records security actions once, verifies concurrent writes, and enforces read-only ownership", async (context) => {
+  const replicaSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  const tempDirectory = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), "trustvault-audit-"),
+  );
+  let runningServer;
+  context.after(async () => {
+    await stopServer(runningServer);
+    await replicaSet.stop();
+    await fs.promises.rm(tempDirectory, { recursive: true, force: true });
+  });
+  runningServer = await startServer(
+    replicaSet.getUri(),
+    path.join(tempDirectory, "private-files"),
+  );
+
+  assert.equal(
+    await responseStatus(apiRequest(runningServer, "/api/audit")),
+    401,
+  );
+  const owner = await createUser(runningServer, "Audit Owner", "audit-owner@example.com");
+  const recipient = await createUser(
+    runningServer,
+    "Audit Recipient",
+    "audit-recipient@example.com",
+  );
+  const upload = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("audit-private.png"),
+  });
+  assert.equal(upload.status, 201);
+  const { document } = await upload.json();
+
+  const share = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { email: recipient.user.email, permission: "download" },
+    },
+  );
+  assert.equal(share.status, 201);
+  await share.arrayBuffer();
+  const permissionChange = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${recipient.user.id}`,
+    {
+      method: "PATCH",
+      cookie: owner.cookie,
+      body: { permission: "view" },
+    },
+  );
+  assert.equal(permissionChange.status, 200);
+  await permissionChange.arrayBuffer();
+  const view = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/view`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(view.status, 200);
+  await view.arrayBuffer();
+  const download = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/content`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(download.status, 200);
+  await download.arrayBuffer();
+  const revoke = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${recipient.user.id}`,
+    { method: "DELETE", cookie: owner.cookie },
+  );
+  assert.equal(revoke.status, 204);
+  await revoke.arrayBuffer();
+
+  let events = await runningServer.db.collection("audit_events")
+    .find().sort({ sequence: 1 }).toArray();
+  const countAction = (action) =>
+    events.filter((event) => event.action === action).length;
+  assert.equal(countAction("login"), 2);
+  assert.equal(countAction("document_upload"), 1);
+  assert.equal(countAction("document_share"), 2);
+  assert.equal(countAction("document_share_revoked"), 1);
+  assert.equal(countAction("document_view"), 1);
+  assert.equal(countAction("document_download"), 1);
+  assert.equal(new Set(events.map((event) => event.eventId)).size, events.length);
+  assert.ok(events.every((event) => auditEventHasValidHash(event)));
+  assert.ok(events.every((event, index) =>
+    event.sequence === index + 1 &&
+    event.previousHash === (index === 0 ? GENESIS_HASH : events[index - 1].hash)));
+  assert.deepEqual(await verifyAuditChain({ db: runningServer.db }), {
+    valid: true,
+    checkedCount: events.length,
+    firstInvalidSequence: null,
+    statusBySequence: new Map(events.map((event) => [event.sequence, true])),
+  });
+
+  const ownerAuditResponse = await apiRequest(runningServer, "/api/audit", {
+    cookie: owner.cookie,
+  });
+  assert.equal(ownerAuditResponse.status, 200);
+  const ownerAudit = await ownerAuditResponse.json();
+  assert.equal(ownerAudit.chain.valid, true);
+  assert.equal(ownerAudit.events.length, 7);
+  assert.ok(ownerAudit.events.every((event) => event.verified));
+  assert.ok(ownerAudit.events.every((event) =>
+    event.document === null || event.document.id === document.id));
+  assert.equal(
+    ownerAudit.events.find((event) => event.action === "document_upload")
+      .document.originalFilename,
+    "audit-private.png",
+  );
+
+  const recipientAuditResponse = await apiRequest(runningServer, "/api/audit", {
+    cookie: recipient.cookie,
+  });
+  assert.equal(recipientAuditResponse.status, 200);
+  const recipientAudit = await recipientAuditResponse.json();
+  assert.deepEqual(
+    recipientAudit.events.map((event) => event.action),
+    ["login"],
+  );
+  assert.equal(recipientAudit.events[0].actor.id, recipient.user.id);
+  assert.ok(!JSON.stringify(recipientAudit).includes(document.id));
+
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    assert.equal(
+      await responseStatus(apiRequest(runningServer, "/api/audit", {
+        method,
+        cookie: owner.cookie,
+        body: { actorId: recipient.user.id, timestamp: "2000-01-01T00:00:00Z" },
+      })),
+      404,
+    );
+  }
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/audit/${events[0].eventId}`,
+      { method: "DELETE", cookie: owner.cookie },
+    )),
+    404,
+  );
+
+  const admin = await createUser(runningServer, "Audit Admin", "audit-admin@example.com");
+  await runningServer.db.collection("users").updateOne(
+    { _id: new ObjectId(admin.user.id) },
+    { $set: { role: "admin" } },
+  );
+  const adminAuditResponse = await apiRequest(runningServer, "/api/audit", {
+    cookie: admin.cookie,
+  });
+  assert.equal(adminAuditResponse.status, 200);
+  const adminAudit = await adminAuditResponse.json();
+  assert.equal(adminAudit.events.length, events.length + 1);
+  assert.ok(adminAudit.events.some((event) => event.actor.id === owner.user.id));
+  assert.ok(adminAudit.events.some((event) => event.actor.id === recipient.user.id));
+
+  const concurrentViews = await Promise.all(
+    Array.from({ length: 8 }, () => apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/view`,
+      { cookie: owner.cookie },
+    )),
+  );
+  assert.ok(concurrentViews.every((response) => response.status === 200));
+  await Promise.all(concurrentViews.map((response) => response.arrayBuffer()));
+  const concurrentVerification = await verifyAuditChain({ db: runningServer.db });
+  assert.equal(concurrentVerification.valid, true);
+  events = await runningServer.db.collection("audit_events")
+    .find({ action: "document_view" })
+    .toArray();
+  assert.equal(events.length, 9);
+
+  const validHead = await runningServer.db.collection("audit_state")
+    .findOne({ _id: "global" });
+  const invalidHeadHash = validHead.hash === "0".repeat(64)
+    ? "1".repeat(64)
+    : "0".repeat(64);
+  await runningServer.db.collection("audit_state").updateOne(
+    { _id: "global" },
+    { $set: { hash: invalidHeadHash } },
+  );
+  const invalidHeadVerification = await verifyAuditChain({ db: runningServer.db });
+  assert.equal(invalidHeadVerification.valid, false);
+  assert.equal(
+    invalidHeadVerification.firstInvalidSequence,
+    validHead.sequence,
+  );
+  assert.equal(invalidHeadVerification.statusBySequence.get(validHead.sequence), false);
+  await runningServer.db.collection("audit_state").updateOne(
+    { _id: "global" },
+    { $set: { hash: validHead.hash } },
+  );
+  assert.equal((await verifyAuditChain({ db: runningServer.db })).valid, true);
+
+  const tamperedEvent = await runningServer.db.collection("audit_events")
+    .findOne({ action: "document_upload" });
+  await runningServer.db.collection("audit_events").updateOne(
+    { _id: tamperedEvent._id },
+    { $set: { "details.fileSize": tamperedEvent.details.fileSize + 1 } },
+  );
+  const tamperedVerification = await verifyAuditChain({ db: runningServer.db });
+  assert.equal(tamperedVerification.valid, false);
+  assert.equal(tamperedVerification.firstInvalidSequence, tamperedEvent.sequence);
+  const tamperedAuditResponse = await apiRequest(runningServer, "/api/audit", {
+    cookie: owner.cookie,
+  });
+  const tamperedAudit = await tamperedAuditResponse.json();
+  assert.equal(tamperedAudit.chain.valid, false);
+  assert.equal(
+    tamperedAudit.events.find((event) => event.eventId === tamperedEvent.eventId).verified,
+    false,
+  );
+
+  await runningServer.db.collection("audit_state").deleteOne({ _id: "global" });
+  const viewWhenAuditUnavailable = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/view`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(viewWhenAuditUnavailable.status, 500);
+  assert.notDeepEqual(
+    Buffer.from(await viewWhenAuditUnavailable.arrayBuffer()),
+    PNG_BYTES,
+  );
+  const uploadWhenAuditUnavailable = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("audit-failure.png"),
+  });
+  assert.equal(uploadWhenAuditUnavailable.status, 500);
+  await uploadWhenAuditUnavailable.arrayBuffer();
+  assert.equal(
+    await runningServer.db.collection("documents").countDocuments(),
+    1,
+  );
+  assert.equal(
+    (await fs.promises.readdir(path.join(tempDirectory, "private-files"))).length,
+    1,
   );
 });

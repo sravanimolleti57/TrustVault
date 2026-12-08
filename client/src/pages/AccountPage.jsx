@@ -91,6 +91,12 @@ export default function AccountPage() {
             >
               Upload a document
             </button>
+            <button
+              className="btn btn-outline-secondary"
+              onClick={() => navigate("/audit")}
+            >
+              View audit trail
+            </button>
           </div>
           <button
             className="btn btn-outline-secondary w-100"

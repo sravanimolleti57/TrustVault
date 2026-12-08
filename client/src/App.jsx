@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AccountPage from "./pages/AccountPage.jsx";
+import AuditPage from "./pages/AuditPage.jsx";
 import AuthLayout from "./pages/AuthLayout.jsx";
 import DocumentDetailsPage from "./pages/DocumentDetailsPage.jsx";
 import DocumentsPage from "./pages/DocumentsPage.jsx";
@@ -16,6 +17,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/account" element={<AccountPage />} />
+          <Route path="/audit" element={<AuditPage />} />
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/documents/upload" element={<UploadPage />} />
           <Route path="/documents/:id" element={<DocumentDetailsPage />} />

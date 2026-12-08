@@ -164,29 +164,48 @@ function contentDisposition(filename, disposition) {
   return `${disposition}; filename="download"; filename*=UTF-8''${encoded}`;
 }
 
-function streamDocument(response, document, storageDirectory, disposition, next) {
+async function streamDocument(
+  response,
+  document,
+  storageDirectory,
+  disposition,
+  next,
+  recordAccess,
+) {
   if (!/^[a-f\d]{64}$/.test(document.storageKey)) {
     throw new Error("Stored document key is invalid");
   }
 
-  response.set({
-    "Cache-Control": "private, no-store, max-age=0",
-    "Content-Disposition": contentDisposition(document.originalFilename, disposition),
-    "Content-Length": String(document.fileSize),
-    "Content-Type": document.mimeType,
-    "X-Content-Type-Options": "nosniff",
-  });
-  const stream = fs.createReadStream(
-    path.join(storageDirectory, document.storageKey),
-  );
-  stream.once("error", (error) => {
-    if (response.headersSent) {
-      response.destroy(error);
-    } else {
-      next(error);
+  const filePath = path.join(storageDirectory, document.storageKey);
+  let handle = await fs.promises.open(filePath, "r");
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size !== document.fileSize) {
+      throw new Error("Stored document file is unavailable");
     }
-  });
-  stream.pipe(response);
+    await recordAccess();
+    response.set({
+      "Cache-Control": "private, no-store, max-age=0",
+      "Content-Disposition": contentDisposition(document.originalFilename, disposition),
+      "Content-Length": String(document.fileSize),
+      "Content-Type": document.mimeType,
+      "X-Content-Type-Options": "nosniff",
+    });
+    const stream = handle.createReadStream({ autoClose: true });
+    handle = null;
+    stream.once("error", (error) => {
+      if (response.headersSent) {
+        response.destroy(error);
+      } else {
+        next(error);
+      }
+    });
+    stream.pipe(response);
+  } finally {
+    if (handle) {
+      await handle.close();
+    }
+  }
 }
 
 function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
@@ -263,18 +282,29 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           uploadedAt: new Date(),
           isPrivate: true,
         };
-        await db.collection("documents").insertOne(document);
-        await appendAuditEvent({
-          client,
-          db,
-          actorId: request.user.id,
-          action: "document_upload",
-          documentId: document._id,
-          details: {
-            mimeType: document.mimeType,
-            fileSize: document.fileSize,
-          },
-        });
+        const session = client.startSession();
+        try {
+          await session.withTransaction(async () => {
+            await db.collection("documents").insertOne(document, { session });
+            await appendAuditEventInTransaction({
+              db,
+              session,
+              actorId: request.user.id,
+              action: "document_upload",
+              documentId: document._id,
+              details: {
+                mimeType: document.mimeType,
+                fileSize: document.fileSize,
+              },
+            });
+          }, {
+            readConcern: { level: "snapshot" },
+            writeConcern: { w: "majority" },
+            readPreference: "primary",
+          });
+        } finally {
+          await session.endSession();
+        }
 
         return response.status(201).json({
           document: publicDocument(document, {
@@ -351,64 +381,86 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
     validateShareBody(createShareSchema),
     async (request, response, next) => {
       try {
-        const { document } = await authorizeDocumentAction({
-          db,
-          user: request.user,
-          documentId: request.params.id,
-          action: "create_share",
-        });
         const { email, permission } = response.locals.validatedShare;
-        const recipient = await db.collection("users").findOne(
-          { email },
-          { projection: { _id: 1 } },
-        );
-        if (!recipient) {
-          return response.status(404).json({ error: "Recipient not found" });
-        }
-        const recipientId = recipient._id.toString();
-        if (recipientId === document.ownerId) {
-          return response.status(400).json({
-            error: "A document cannot be shared with its owner",
-          });
-        }
-
-        const now = new Date();
-        const filter = { documentId: document._id, recipientId };
-        let result;
+        const session = client.startSession();
+        let recipientId;
+        let now;
+        let created;
         try {
-          result = await db.collection("document_shares").updateOne(
-            filter,
-            {
-              $set: {
+          await session.withTransaction(async () => {
+            const { document } = await authorizeDocumentAction({
+              db,
+              user: request.user,
+              documentId: request.params.id,
+              action: "create_share",
+              session,
+            });
+            const recipient = await db.collection("users").findOne(
+              { email },
+              { projection: { _id: 1 }, session },
+            );
+            if (!recipient) {
+              throw new DocumentAuthorizationError("Recipient not found", 404);
+            }
+            recipientId = recipient._id.toString();
+            if (recipientId === document.ownerId) {
+              throw new DocumentAuthorizationError(
+                "A document cannot be shared with its owner",
+                400,
+              );
+            }
+
+            now = new Date();
+            const filter = { documentId: document._id, recipientId };
+            const existing = await db.collection("document_shares")
+              .findOne(filter, { session });
+            created = !existing;
+            if (existing) {
+              await db.collection("document_shares").updateOne(
+                filter,
+                {
+                  $set: {
+                    permission,
+                    revokedAt: null,
+                    updatedAt: now,
+                    updatedBy: request.user.id,
+                  },
+                },
+                { session },
+              );
+            } else {
+              await db.collection("document_shares").insertOne({
+                ...filter,
                 permission,
                 revokedAt: null,
-                updatedAt: now,
-                updatedBy: request.user.id,
-              },
-              $setOnInsert: {
                 createdAt: now,
                 createdBy: request.user.id,
-              },
-            },
-            { upsert: true },
-          );
-        } catch (error) {
-          if (error.code !== 11000) {
-            throw error;
-          }
-          result = await db.collection("document_shares").updateOne(
-            filter,
-            {
-              $set: {
-                permission,
-                revokedAt: null,
                 updatedAt: now,
                 updatedBy: request.user.id,
+              }, { session });
+            }
+
+            await appendAuditEventInTransaction({
+              db,
+              session,
+              actorId: request.user.id,
+              action: "document_share",
+              documentId: document._id,
+              details: {
+                recipientId,
+                permission,
+                operation: existing ? "updated_or_reactivated" : "created",
               },
-            },
-          );
+            });
+          }, {
+            readConcern: { level: "snapshot" },
+            writeConcern: { w: "majority" },
+            readPreference: "primary",
+          });
+        } finally {
+          await session.endSession();
         }
-        return response.status(result.upsertedCount === 1 ? 201 : 200).json({
+        return response.status(created ? 201 : 200).json({
           share: {
             recipientId,
             email,
@@ -428,32 +480,60 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
     validateShareBody(updateShareSchema),
     async (request, response, next) => {
       try {
-        const { document } = await authorizeDocumentAction({
-          db,
-          user: request.user,
-          documentId: request.params.id,
-          action: "update_share",
-        });
         if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
           return response.status(404).json({ error: "Share not found" });
         }
+        const session = client.startSession();
         const now = new Date();
-        const result = await db.collection("document_shares").updateOne(
-          {
-            documentId: document._id,
-            recipientId: request.params.recipientId,
-            revokedAt: null,
-          },
-          {
-            $set: {
-              permission: response.locals.validatedShare.permission,
-              updatedAt: now,
-              updatedBy: request.user.id,
-            },
-          },
-        );
-        if (result.matchedCount !== 1) {
-          return response.status(404).json({ error: "Share not found" });
+        try {
+          await session.withTransaction(async () => {
+            const { document } = await authorizeDocumentAction({
+              db,
+              user: request.user,
+              documentId: request.params.id,
+              action: "update_share",
+              session,
+            });
+            const filter = {
+              documentId: document._id,
+              recipientId: request.params.recipientId,
+              revokedAt: null,
+            };
+            const share = await db.collection("document_shares")
+              .findOne(filter, { session });
+            if (!share) {
+              throw new DocumentAuthorizationError("Share not found", 404);
+            }
+            await db.collection("document_shares").updateOne(
+              filter,
+              {
+                $set: {
+                  permission: response.locals.validatedShare.permission,
+                  updatedAt: now,
+                  updatedBy: request.user.id,
+                },
+              },
+              { session },
+            );
+            await appendAuditEventInTransaction({
+              db,
+              session,
+              actorId: request.user.id,
+              action: "document_share",
+              documentId: document._id,
+              details: {
+                recipientId: request.params.recipientId,
+                permission: response.locals.validatedShare.permission,
+                operation: "permission_changed",
+              },
+            });
+          }, {
+            readConcern: { level: "snapshot" },
+            writeConcern: { w: "majority" },
+            readPreference: "primary",
+          });
+        } finally {
+          await session.endSession();
         }
         return response.status(200).json({
           share: {
@@ -560,7 +640,21 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
         documentId: request.params.id,
         action: "view",
       });
-      streamDocument(response, document, storageDirectory, "inline", next);
+      await streamDocument(
+        response,
+        document,
+        storageDirectory,
+        "inline",
+        next,
+        () => appendAuditEvent({
+          client,
+          db,
+          actorId: request.user.id,
+          action: "document_view",
+          documentId: document._id,
+          details: { mimeType: document.mimeType, fileSize: document.fileSize },
+        }),
+      );
     } catch (error) {
       return next(error);
     }
@@ -577,7 +671,21 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           documentId: request.params.id,
           action: "download",
         });
-        streamDocument(response, document, storageDirectory, "attachment", next);
+        await streamDocument(
+          response,
+          document,
+          storageDirectory,
+          "attachment",
+          next,
+          () => appendAuditEvent({
+            client,
+            db,
+            actorId: request.user.id,
+            action: "document_download",
+            documentId: document._id,
+            details: { mimeType: document.mimeType, fileSize: document.fileSize },
+          }),
+        );
       } catch (error) {
         return next(error);
       }

@@ -146,6 +146,10 @@ input {
   width: min(100%, 48rem);
 }
 
+.audit-card {
+  width: min(100%, 72rem);
+}
+
 .document-empty {
   padding: 1.5rem;
   border: 1px dashed #dce2ed;
