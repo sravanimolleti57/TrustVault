@@ -1,6 +1,6 @@
 # TrustVault
 
-TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 4 delivers account registration, login, logout, persistent server-side sessions, private document uploads, owner-scoped sharing, and a responsive UI. Documents are never made public.
+TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 6 adds an authenticated audit dashboard to account registration, login, persistent server-side sessions, private document uploads, owner-scoped sharing, and immediate revocation. Documents are never made public.
 
 ## Technology
 
@@ -14,7 +14,7 @@ TrustVault is a private document application being developed for the SnovaSys ha
 ## Requirements
 
 - Node.js 22 or newer and npm 10 or newer
-- A MongoDB Atlas replica-set URI (transactions are used for the login audit chain)
+- A MongoDB Atlas replica-set URI (transactions are used for security-action auditing and the audit chain)
 - A session secret with at least 32 bytes of entropy
 
 ## Install and run
@@ -66,6 +66,7 @@ All request and response bodies use JSON unless noted.
 | `POST` | `/api/documents/:id/shares` | Owner or admin | Accepts `{ "email", "permission" }`; the email must belong to a registered user and permission must be exactly `view` or `download`. Re-sharing creates, updates, or reactivates the recipient's grant. |
 | `PATCH` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Accepts `{ "permission" }` to change an active grant. |
 | `DELETE` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Revokes an active grant immediately; returns `204`. |
+| `GET` | `/api/audit` | Authenticated; own login events and events for owned documents, or all events for an admin | Returns up to 200 authorized recent events, the full-chain verification result, and per-event verification status. There are no audit create, update, or delete endpoints. |
 
 Passwords must be at least 12 characters and no more than bcrypt's 72-byte input limit. Registration normalizes the name and email, and rejects client-supplied role or ID fields. Registration does not automatically sign the user in.
 
@@ -75,8 +76,10 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 - Sessions use `express-session` with the MongoDB-backed `connect-mongo` store, a 12-hour lifetime, and a required environment-provided secret. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
 - Login regenerates the session ID before assigning the server-verified user ID. Authenticated requests reload the user and role from MongoDB; client-provided IDs and roles are not trusted. New accounts always receive the `user` role. Admin elevation is out-of-band; the registration API cannot create admins.
 - Login attempts are limited to five per IP per 15 minutes using MongoDB-backed counters. Store failures fail closed rather than bypassing the limiter.
-- Each successful login writes exactly one `login` audit event in a MongoDB transaction. The event includes actor, nullable document ID, timestamp, and non-secret method details. Events are linked with a deterministic SHA-256 hash chain and concurrent writes serialize through a transactionally updated chain state. Passwords, session IDs, and session secrets are excluded.
-- The app has no audit-management API yet. No protection from privileged database administrators is claimed.
+- Every successful login, upload, share or permission change, revoke, inline content view, and download creates exactly one audit event. Entries have a UUID event ID, server-generated timestamp, authenticated actor, action, nullable document ID, non-sensitive event metadata, previous hash, and current hash. Request bodies cannot set audit actors or timestamps.
+- Audit entries use recursively key-sorted JSON serialization and SHA-256. A single MongoDB audit-chain head is advanced in the same transaction as each event insert; concurrent writers contend on that head and transaction retries serialize them. Upload metadata, share changes, and revocations are committed atomically with their events. Login is reported successful only after its event commits; failed login auditing destroys its newly saved session. View/download events commit before any file bytes are streamed, and a failed mandatory audit write returns an error without sending the file.
+- `verifyAuditChain` verifies every sequence, previous-hash link, event hash, event ID uniqueness, and the stored chain head. `GET /api/audit` is read-only: ordinary users see their own login events and events for their documents; admins can read all audit events. The dashboard shows actor, action, document, timestamp, and verification state. The API has no audit modification or deletion routes.
+- The hash chain provides tamper evidence, not absolute protection from a privileged database administrator who can rewrite the events and head consistently. There is no independent external audit anchor.
 
 - Uploaded files are stored under `DOCUMENT_STORAGE_DIR`, outside the frontend and static directories, with unpredictable 256-bit storage keys. Original filenames are metadata only and are never used as filesystem paths.
 - Uploads are limited to 10 MB and PDF, PNG, and JPEG extensions. The server checks the file signature against the extension, ignores the client-provided MIME type, and rejects path separators and control characters in filenames.
@@ -87,7 +90,7 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 - MongoDB stores one share record per document and recipient, with a unique index and an explicit `revokedAt` status. Every subsequent view, metadata, or download request checks the current database state; revoked grants are excluded from listings and access checks. No share tokens or permanent public links are issued.
 - Revocation and its `document_share_revoked` hash-chain event commit in one MongoDB transaction. Exactly one event is recorded per successful revocation; repeated attempts against an already revoked grant fail and do not add another event. Revocation blocks subsequent requests but cannot recall bytes already delivered.
 - Document files are private by default, are never exposed via static middleware or a public URL, and are served only through authenticated endpoints. View responses are inline; download responses use attachment disposition. Both use `nosniff` and `no-store`.
-- MongoDB stores document ID, owner ID, original filename, random storage key, detected MIME type, byte size, upload timestamp, and private status. Each completed upload appends exactly one `document_upload` event to the existing hash-chained audit log.
+- MongoDB stores document ID, owner ID, original filename, random storage key, detected MIME type, byte size, upload timestamp, and private status. Each completed upload appends exactly one `document_upload` event to the hash-chained audit log.
 - Configure `DOCUMENT_STORAGE_DIR` to a persistent private disk in production. The default local directory is ignored by Git. Protect filesystem and database backups with the same care as the uploaded documents.
 
 Malware scanning, encryption at rest, and complete production deployment are not implemented. Continue to treat the project as under development.
@@ -100,7 +103,7 @@ npm run build
 npm audit
 ```
 
-The authentication, document, and sharing integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner and recipient listing/retrieval, upload auditing, view-only download denial, permission changes, same-session/same-ID access after revocation, token-style requests after revocation, exactly-once revoke auditing, unauthorized share management, registered-recipient validation, role-based admin share management, ID guessing, and path traversal attempts.
+The authentication, document, sharing, and audit integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, one event per successful login/upload/share/permission-change/revoke/view/download, transactional audit failure handling, concurrent audit writes, full-chain and head verification, direct tamper detection, audit API read-only behavior, owner/admin audit access, unauthorized audit-history denial, upload validation, storage privacy, view-only download denial, immediate revocation, registered-recipient validation, ID guessing, and path traversal attempts. Latest Phase 6 validation: `npm test` passed all 6 tests and `npm run build` passed.
 
 ## Deployment
 
