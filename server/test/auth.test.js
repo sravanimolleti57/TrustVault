@@ -107,8 +107,19 @@ function cookieFrom(response) {
   return setCookie.split(";")[0];
 }
 
-async function request(instance, path, { method = "GET", body, cookie, ip } = {}) {
-  const headers = { "X-Forwarded-Proto": "https" };
+async function request(instance, path, {
+  method = "GET",
+  body,
+  cookie,
+  ip,
+  headers: suppliedHeaders,
+} = {}) {
+  const origin = new URL(instance.url);
+  origin.protocol = "https:";
+  const headers = {
+    "X-Forwarded-Proto": "https",
+    Origin: origin.origin,
+  };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
@@ -117,6 +128,9 @@ async function request(instance, path, { method = "GET", body, cookie, ip } = {}
   }
   if (ip) {
     headers["X-Forwarded-For"] = ip;
+  }
+  if (suppliedHeaders) {
+    Object.assign(headers, suppliedHeaders);
   }
   return fetch(`${instance.url}${path}`, {
     method,

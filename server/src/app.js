@@ -17,6 +17,32 @@ const {
 const { createAuditRouter } = require("./audit/routes");
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function requireSameOriginForMutations(request, response, next) {
+  if (SAFE_METHODS.has(request.method)) {
+    return next();
+  }
+
+  const origin = request.get("Origin");
+  let requestOrigin;
+  try {
+    requestOrigin = new URL(`${request.protocol}://${request.get("host")}`).origin;
+  } catch {
+    return response.status(403).json({ error: "Cross-origin request rejected" });
+  }
+
+  try {
+    if (!origin || origin === "null" || new URL(origin).origin !== origin ||
+      origin !== requestOrigin) {
+      return response.status(403).json({ error: "Cross-origin request rejected" });
+    }
+  } catch {
+    return response.status(403).json({ error: "Cross-origin request rejected" });
+  }
+
+  return next();
+}
 
 function createSessionCookieOptions(production) {
   return {
@@ -36,6 +62,7 @@ function createApp({
   sessionSecret,
   production,
   documentStorageDirectory,
+  trustedProxyAddresses = production ? ["loopback"] : [],
 }) {
   if (!client || !db || !loginLimiter || !sessionStore) {
     throw new Error("Authentication services must be configured before creating the app");
@@ -47,10 +74,14 @@ function createApp({
   const app = express();
   const cookieOptions = createSessionCookieOptions(Boolean(production));
 
-  app.set("trust proxy", production ? 1 : false);
+  app.set(
+    "trust proxy",
+    trustedProxyAddresses.length > 0 ? trustedProxyAddresses : false,
+  );
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(express.json({ limit: "16kb" }));
+  app.use(requireSameOriginForMutations);
   app.use(session({
     name: SESSION_COOKIE_NAME,
     secret: sessionSecret,

@@ -12,6 +12,10 @@ async function start() {
   const dbName = process.env.MONGODB_DB_NAME;
   const sessionSecret = process.env.SESSION_SECRET;
   const port = Number(process.env.PORT) || 3000;
+  const production = process.env.NODE_ENV === "production";
+  const trustedProxyAddresses = (
+    process.env.TRUSTED_PROXY_ADDRESSES || (production ? "loopback" : "")
+  ).split(",").map((address) => address.trim()).filter(Boolean);
 
   if (!mongoUri || !dbName) {
     throw new Error("MONGODB_URI and MONGODB_DB_NAME must be configured");
@@ -51,7 +55,8 @@ async function start() {
       loginLimiter,
       sessionStore,
       sessionSecret,
-      production: process.env.NODE_ENV === "production",
+      production,
+      trustedProxyAddresses,
       documentStorageDirectory: process.env.DOCUMENT_STORAGE_DIR,
     });
     const server = await new Promise((resolve, reject) => {

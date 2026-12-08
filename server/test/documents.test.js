@@ -80,7 +80,12 @@ async function stopServer(instance) {
 }
 
 async function apiRequest(instance, requestPath, options = {}) {
-  const headers = { "X-Forwarded-Proto": "https" };
+  const origin = new URL(instance.url);
+  origin.protocol = "https:";
+  const headers = {
+    "X-Forwarded-Proto": "https",
+    Origin: origin.origin,
+  };
   if (options.cookie) {
     headers.Cookie = options.cookie;
   }
