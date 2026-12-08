@@ -1,13 +1,16 @@
-import { ApiError } from "./auth.js";
+import { ApiError, parseApiResponse } from "./auth.js";
 
 async function documentRequest(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     credentials: "include",
   });
-  const data = await response.json();
+  const data = await parseApiResponse(response);
   if (!response.ok) {
-    throw new ApiError(data?.error || "The request could not be completed.", response.status);
+    throw new ApiError(
+      data?.error || "The API server is unavailable. Check that it is running and configured.",
+      response.status,
+    );
   }
   return data;
 }
@@ -26,9 +29,9 @@ export const documentsApi = {
       { credentials: "include" },
     );
     if (!response.ok) {
-      const data = await response.json();
+      const data = await parseApiResponse(response);
       throw new ApiError(
-        data?.error || "The document could not be downloaded.",
+        data?.error || "The API server is unavailable. Check that it is running and configured.",
         response.status,
       );
     }
