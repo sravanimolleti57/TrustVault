@@ -1,0 +1,360 @@
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { MongoStore } = require("connect-mongo");
+const { MongoClient } = require("mongodb");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
+const { RateLimiterMongo } = require("rate-limiter-flexible");
+const { createApp } = require("../src/app");
+const { initializeDatabase } = require("../src/database");
+const { resolveStorageDirectory } = require("../src/documents");
+
+const DB_NAME = "trustvault_documents_test";
+const SESSION_SECRET = "documents-test-session-secret-with-more-than-32-bytes";
+const PASSWORD = "Correct horse battery staple 4!";
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+  "base64",
+);
+
+async function startServer(uri, documentStorageDirectory) {
+  const client = new MongoClient(uri);
+  await client.connect();
+  const db = client.db(DB_NAME);
+  await initializeDatabase(db);
+  const sessionStore = MongoStore.create({
+    client,
+    dbName: DB_NAME,
+    collectionName: "sessions",
+    ttl: 12 * 60 * 60,
+    autoRemove: "native",
+  });
+  const loginLimiter = new RateLimiterMongo({
+    storeClient: client,
+    dbName: DB_NAME,
+    tableName: "login_rate_limits",
+    keyPrefix: "login",
+    points: 5,
+    duration: 15 * 60,
+    disableIndexesCreation: true,
+  });
+  await loginLimiter.createIndexes();
+  const app = createApp({
+    client,
+    db,
+    loginLimiter,
+    sessionStore,
+    sessionSecret: SESSION_SECRET,
+    production: true,
+    documentStorageDirectory,
+  });
+  const server = await new Promise((resolve, reject) => {
+    const httpServer = app.listen(0, "127.0.0.1", () => resolve(httpServer));
+    httpServer.once("error", reject);
+  });
+  return {
+    client,
+    db,
+    server,
+    sessionStore,
+    url: `http://127.0.0.1:${server.address().port}`,
+  };
+}
+
+async function stopServer(instance) {
+  if (!instance) {
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    instance.server.close((error) => error ? reject(error) : resolve());
+  });
+  await instance.sessionStore.close();
+}
+
+async function apiRequest(instance, requestPath, options = {}) {
+  const headers = { "X-Forwarded-Proto": "https" };
+  if (options.cookie) {
+    headers.Cookie = options.cookie;
+  }
+  if (options.body instanceof FormData || Buffer.isBuffer(options.body)) {
+    headers["X-Requested-With"] = "fetch";
+  } else if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options.headers) {
+    Object.assign(headers, options.headers);
+  }
+  return fetch(`${instance.url}${requestPath}`, {
+    method: options.method || "GET",
+    headers,
+    body: options.body instanceof FormData || Buffer.isBuffer(options.body)
+      ? options.body
+      : options.body === undefined
+        ? undefined
+        : JSON.stringify(options.body),
+  });
+}
+
+async function responseStatus(requestPromise) {
+  const response = await requestPromise;
+  await response.arrayBuffer();
+  return response.status;
+}
+
+function sessionCookie(response) {
+  const cookie = response.headers.get("set-cookie");
+  assert.ok(cookie);
+  return cookie.split(";")[0];
+}
+
+async function createUser(instance, name, email) {
+  const registration = await apiRequest(instance, "/api/auth/register", {
+    method: "POST",
+    body: { name, email, password: PASSWORD },
+  });
+  assert.equal(registration.status, 201);
+  await registration.arrayBuffer();
+  const login = await apiRequest(instance, "/api/auth/login", {
+    method: "POST",
+    body: { email, password: PASSWORD },
+  });
+  assert.equal(login.status, 200);
+  return {
+    cookie: sessionCookie(login),
+    user: (await login.json()).user,
+  };
+}
+
+function uploadForm(filename, bytes = PNG_BYTES, mimeType = "application/octet-stream") {
+  const body = new FormData();
+  body.append("file", new Blob([bytes], { type: mimeType }), filename);
+  return body;
+}
+
+function rawMultipart(filename, bytes) {
+  const boundary = `----TrustVault${randomUUID()}`;
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/pdf\r\n\r\n`,
+    ),
+    bytes,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  return { boundary, body };
+}
+
+test("documents are validated, private, owner-scoped, and audited", async (context) => {
+  const replicaSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  const tempDirectory = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), "trustvault-documents-"),
+  );
+  const storageDirectory = path.join(tempDirectory, "private-files");
+  let runningServer;
+  context.after(async () => {
+    await stopServer(runningServer);
+    await replicaSet.stop();
+    await fs.promises.rm(tempDirectory, { recursive: true, force: true });
+  });
+  runningServer = await startServer(replicaSet.getUri(), storageDirectory);
+
+  const unauthenticatedUpload = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    body: uploadForm("unauthenticated.png"),
+  });
+  assert.equal(unauthenticatedUpload.status, 401);
+  await unauthenticatedUpload.arrayBuffer();
+  assert.equal((await fs.promises.readdir(storageDirectory).catch(() => [])).length, 0);
+
+  const owner = await createUser(runningServer, "Owner", "owner@example.com");
+  const otherUser = await createUser(runningServer, "Other", "other@example.com");
+  const uploadResponse = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("private.png"),
+  });
+  assert.equal(uploadResponse.status, 201);
+  const { document } = await uploadResponse.json();
+  assert.equal(document.ownerId, owner.user.id);
+  assert.equal(document.originalFilename, "private.png");
+  assert.equal(document.mimeType, "image/png");
+  assert.equal(document.fileSize, PNG_BYTES.length);
+  assert.equal(document.isPrivate, true);
+  assert.ok(Number.isFinite(Date.parse(document.uploadedAt)));
+  assert.equal("storageKey" in document, false);
+  assert.equal(JSON.stringify(document).includes(storageDirectory), false);
+
+  const storedDocument = await runningServer.db.collection("documents").findOne({
+    _id: document.id,
+  });
+  assert.equal(storedDocument.ownerId, owner.user.id);
+  assert.match(storedDocument.storageKey, /^[a-f\d]{64}$/);
+  assert.equal(storedDocument.isPrivate, true);
+  assert.deepEqual(
+    await fs.promises.readFile(path.join(storageDirectory, storedDocument.storageKey)),
+    PNG_BYTES,
+  );
+  assert.equal(
+    isWithin(path.resolve(__dirname, "../../client"), storageDirectory),
+    false,
+  );
+
+  const ownerList = await apiRequest(runningServer, "/api/documents", {
+    cookie: owner.cookie,
+  });
+  assert.deepEqual(
+    (await ownerList.json()).documents.map((entry) => entry.id),
+    [document.id],
+  );
+  const ownerDetails = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(ownerDetails.status, 200);
+  await ownerDetails.arrayBuffer();
+
+  const download = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/content`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("content-type"), "image/png");
+  assert.equal(download.headers.get("x-content-type-options"), "nosniff");
+  assert.match(download.headers.get("cache-control"), /no-store/);
+  assert.match(download.headers.get("content-disposition"), /^attachment;/);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
+
+  const otherList = await apiRequest(runningServer, "/api/documents", {
+    cookie: otherUser.cookie,
+  });
+  assert.deepEqual((await otherList.json()).documents, []);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/content`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${randomUUID()}`,
+      { cookie: owner.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      "/api/documents/not-a-document-id",
+      { cookie: owner.cookie },
+    )),
+    404,
+  );
+
+  const publicFileRequest = await apiRequest(
+    runningServer,
+    `/private-files/${storedDocument.storageKey}`,
+  );
+  assert.equal(publicFileRequest.status, 404);
+  await publicFileRequest.arrayBuffer();
+  const staticFileRequest = await apiRequest(
+    runningServer,
+    `/server/private-storage/${storedDocument.storageKey}`,
+  );
+  assert.equal(staticFileRequest.status, 404);
+  await staticFileRequest.arrayBuffer();
+
+  const mismatchedType = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("spoofed.pdf", PNG_BYTES, "application/pdf"),
+  });
+  assert.equal(mismatchedType.status, 415);
+  await mismatchedType.arrayBuffer();
+
+  const unsupportedExtension = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("not-supported.txt", PNG_BYTES),
+  });
+  assert.equal(unsupportedExtension.status, 415);
+  await unsupportedExtension.arrayBuffer();
+
+  const oversizedUpload = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("too-large.png", Buffer.alloc(10 * 1024 * 1024 + 1, 0x41)),
+  });
+  assert.equal(oversizedUpload.status, 413);
+  await oversizedUpload.arrayBuffer();
+
+  const traversalName = `../../escaped-${randomUUID()}.pdf`;
+  const traversalMultipart = rawMultipart(traversalName, Buffer.from("%PDF-1.7\n"));
+  const traversalResponse = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    headers: {
+      "Content-Type": `multipart/form-data; boundary=${traversalMultipart.boundary}`,
+    },
+    body: traversalMultipart.body,
+  });
+  assert.equal(traversalResponse.status, 400);
+  await traversalResponse.arrayBuffer();
+  assert.equal(
+    await fs.promises.access(path.resolve(storageDirectory, traversalName))
+      .then(() => true)
+      .catch(() => false),
+    false,
+  );
+  assert.equal(await runningServer.db.collection("documents").countDocuments(), 1);
+  assert.equal((await fs.promises.readdir(storageDirectory)).length, 1);
+  assert.equal(
+    await runningServer.db.collection("audit_events")
+      .countDocuments({ action: "document_upload" }),
+    1,
+  );
+  const uploadAudit = await runningServer.db.collection("audit_events").findOne({
+    action: "document_upload",
+  });
+  assert.equal(uploadAudit.actorId, owner.user.id);
+  assert.equal(uploadAudit.documentId, document.id);
+});
+
+function isWithin(directory, candidate) {
+  const relative = path.relative(directory, candidate);
+  return relative === "" || (
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+test("document storage configuration rejects frontend and public directories", () => {
+  const repositoryRoot = path.resolve(__dirname, "../..");
+  assert.throws(
+    () => resolveStorageDirectory(path.join(repositoryRoot, "client", "dist", "uploads")),
+    /outside public and frontend directories/,
+  );
+  assert.throws(
+    () => resolveStorageDirectory(path.join(repositoryRoot, "public", "uploads")),
+    /outside public and frontend directories/,
+  );
+  assert.throws(
+    () => resolveStorageDirectory(path.join(repositoryRoot, "dist", "uploads")),
+    /outside public and frontend directories/,
+  );
+});

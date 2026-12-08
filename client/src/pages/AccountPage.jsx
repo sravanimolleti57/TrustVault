@@ -78,6 +78,20 @@ export default function AccountPage() {
             <dt>Role</dt>
             <dd className="text-capitalize">{user.role}</dd>
           </dl>
+          <div className="d-grid gap-2 mb-3">
+            <button
+              className="btn btn-primary"
+              onClick={() => navigate("/documents")}
+            >
+              My documents
+            </button>
+            <button
+              className="btn btn-outline-primary"
+              onClick={() => navigate("/documents/upload")}
+            >
+              Upload a document
+            </button>
+          </div>
           <button
             className="btn btn-outline-secondary w-100"
             onClick={handleLogout}

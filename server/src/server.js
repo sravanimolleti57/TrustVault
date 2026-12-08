@@ -52,6 +52,7 @@ async function start() {
       sessionStore,
       sessionSecret,
       production: process.env.NODE_ENV === "production",
+      documentStorageDirectory: process.env.DOCUMENT_STORAGE_DIR,
     });
     const server = await new Promise((resolve, reject) => {
       const httpServer = app.listen(port, () => resolve(httpServer));

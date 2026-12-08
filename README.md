@@ -1,6 +1,6 @@
 # TrustVault
 
-TrustVault is a document-sharing application being developed for the SnovaSys hackathon. Phase 2 delivers account registration, login, logout, persistent server-side sessions, and a responsive authentication UI. Document upload and sharing are not implemented yet; do not store sensitive documents in this application.
+TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 3 delivers account registration, login, logout, persistent server-side sessions, private document uploads, owner-only retrieval, and a responsive UI. Public sharing is not implemented.
 
 ## Technology
 
@@ -8,6 +8,7 @@ TrustVault is a document-sharing application being developed for the SnovaSys ha
 - Backend: Node.js 22+, Express 5
 - Database and sessions: MongoDB Atlas, MongoDB-backed `express-session` store
 - Authentication: bcrypt password hashing, input validation, persistent login rate limiting
+- Document storage: private persistent filesystem storage with MongoDB metadata and owner-scoped access
 - Target deployment: Render web service with a persistent private disk, backed by MongoDB Atlas
 
 ## Requirements
@@ -41,6 +42,7 @@ The Vite development server is available at `http://127.0.0.1:5173` and proxies 
 | `MONGODB_URI` | Yes | MongoDB Atlas connection URI. |
 | `MONGODB_DB_NAME` | Yes | Database name, default example is `trustvault`. |
 | `SESSION_SECRET` | Yes | At least 32 bytes; generate a unique value and keep it out of source control. |
+| `DOCUMENT_STORAGE_DIR` | No | Private document storage directory. Defaults to `server/private-storage`; must not be inside the frontend, `public`, or `static` directories. |
 
 `.env` is ignored by Git. `.env.example` contains variable names only; never commit credentials or real secrets.
 
@@ -55,6 +57,10 @@ All request and response bodies use JSON unless noted.
 | `POST` | `/api/auth/login` | Public, rate-limited | Accepts `{ "email", "password" }`; on success regenerates the session and returns the public profile. Invalid credentials return `401`; throttled requests return `429`. |
 | `GET` | `/api/auth/me` | Authenticated | Reads the current account and role from MongoDB. |
 | `POST` | `/api/auth/logout` | Authenticated | Destroys the stored session and expires the session cookie; returns `204`. |
+| `POST` | `/api/documents` | Authenticated | Accepts multipart form data with one `file` field. Supports PDF, PNG, and JPEG up to 10 MB; returns private metadata. |
+| `GET` | `/api/documents` | Authenticated | Lists the current user's documents only. |
+| `GET` | `/api/documents/:id` | Authenticated, owner only | Returns document metadata; another owner's or unknown IDs return the same `404`. |
+| `GET` | `/api/documents/:id/content` | Authenticated, owner only | Streams the file as an attachment with `nosniff` and `no-store`; no public download URL is created. |
 
 Passwords must be at least 12 characters and no more than bcrypt's 72-byte input limit. Registration normalizes the name and email, and rejects client-supplied role or ID fields. Registration does not automatically sign the user in.
 
@@ -67,7 +73,14 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 - Each successful login writes exactly one `login` audit event in a MongoDB transaction. The event includes actor, nullable document ID, timestamp, and non-secret method details. Events are linked with a deterministic SHA-256 hash chain and concurrent writes serialize through a transactionally updated chain state. Passwords, session IDs, and session secrets are excluded.
 - The app has no audit-management API yet. No protection from privileged database administrators is claimed.
 
-Authentication is implemented, but document routes, document permissions, upload handling, and complete production deployment are not. Continue to treat the project as under development.
+- Uploaded files are stored under `DOCUMENT_STORAGE_DIR`, outside the frontend and static directories, with unpredictable 256-bit storage keys. Original filenames are metadata only and are never used as filesystem paths.
+- Uploads are limited to 10 MB and PDF, PNG, and JPEG extensions. The server checks the file signature against the extension, ignores the client-provided MIME type, and rejects path separators and control characters in filenames.
+- Document IDs are random UUIDs. Every list, metadata, and content query is scoped to the authenticated owner. Invalid and unauthorized document IDs return the same `404` response.
+- Document files are private by default, are never exposed via static middleware or a public URL, and are served only through the authenticated owner-checked content endpoint. Responses use attachment disposition, `nosniff`, and `no-store`.
+- MongoDB stores document ID, owner ID, original filename, random storage key, detected MIME type, byte size, upload timestamp, and private status. Each completed upload appends exactly one `document_upload` event to the existing hash-chained audit log.
+- Configure `DOCUMENT_STORAGE_DIR` to a persistent private disk in production. The default local directory is ignored by Git. Protect filesystem and database backups with the same care as the uploaded documents.
+
+Document sharing, malware scanning, encryption at rest, and complete production deployment are not implemented. Continue to treat the project as under development.
 
 ## Tests and build
 
@@ -77,8 +90,8 @@ npm run build
 npm audit
 ```
 
-The authentication integration test uses a temporary MongoDB replica set and checks registration, duplicate emails, password hashing, valid and invalid login, unauthenticated access, session rotation, logout invalidation, persistence after recreating the app and session store, role handling, rate limiting, and login audit-chain integrity including concurrent logins.
+The authentication and document integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner-only listing and retrieval, upload auditing, unauthorized access, ID guessing, and path traversal attempts.
 
 ## Deployment
 
-Deployment is not configured. Render is the intended host because its web services can use persistent disks; MongoDB Atlas supplies the database and session store. When deployment is implemented, set `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DB_NAME`, and a unique `SESSION_SECRET` through Render's environment settings. The current Express server does not yet serve the built client or use a private document disk, so this is not yet a complete production deployment. Do not expose a future private-storage mount through static-file serving or a public bucket.
+Deployment is not configured. Render is the intended host because its web services can use persistent disks; MongoDB Atlas supplies the database and session store. Set `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DB_NAME`, `SESSION_SECRET`, and `DOCUMENT_STORAGE_DIR` through the host's environment settings. Mount the document directory on a persistent private disk, outside all public/static roots. The Express server does not serve the built client, and this is not yet a complete production deployment. Never expose the private-storage mount through static-file serving or a public bucket.

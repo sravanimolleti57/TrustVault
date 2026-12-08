@@ -142,6 +142,34 @@ input {
   box-shadow: 0 1.5rem 4rem rgba(24, 43, 76, 0.08);
 }
 
+.document-card {
+  width: min(100%, 48rem);
+}
+
+.document-empty {
+  padding: 1.5rem;
+  border: 1px dashed #dce2ed;
+  border-radius: 0.75rem;
+  text-align: center;
+}
+
+.document-list .list-group-item {
+  padding: 1rem 1.1rem;
+  border-color: #e8ebf2;
+}
+
+.document-name {
+  overflow-wrap: anywhere;
+  color: #234cb7;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.document-name:hover {
+  color: #173681;
+  text-decoration: underline;
+}
+
 .auth-card h2 {
   color: #17243d;
   font-size: 1.8rem;

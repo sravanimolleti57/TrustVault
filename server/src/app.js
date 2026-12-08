@@ -1,6 +1,12 @@
 const express = require("express");
 const session = require("express-session");
 const helmet = require("helmet");
+const multer = require("multer");
+const {
+  DocumentUploadError,
+  createDocumentRouter,
+  resolveStorageDirectory,
+} = require("./documents");
 const { SESSION_COOKIE_NAME } = require("./auth/middleware");
 const { createAuthRouter } = require("./auth/routes");
 
@@ -16,7 +22,15 @@ function createSessionCookieOptions(production) {
   };
 }
 
-function createApp({ client, db, loginLimiter, sessionStore, sessionSecret, production }) {
+function createApp({
+  client,
+  db,
+  loginLimiter,
+  sessionStore,
+  sessionSecret,
+  production,
+  documentStorageDirectory,
+}) {
   if (!client || !db || !loginLimiter || !sessionStore) {
     throw new Error("Authentication services must be configured before creating the app");
   }
@@ -47,13 +61,21 @@ function createApp({ client, db, loginLimiter, sessionStore, sessionSecret, prod
     "/api/auth",
     createAuthRouter({ client, db, loginLimiter, cookieOptions }),
   );
+  app.use(
+    "/api/documents",
+    createDocumentRouter({
+      client,
+      db,
+      cookieOptions,
+      storageDirectory: resolveStorageDirectory(documentStorageDirectory),
+    }),
+  );
 
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found" });
   });
 
   app.use((error, _request, response, next) => {
-    console.error(error);
     if (response.headersSent) {
       return next(error);
     }
@@ -63,6 +85,17 @@ function createApp({ client, db, loginLimiter, sessionStore, sessionSecret, prod
     if (error.type === "entity.too.large") {
       return response.status(413).json({ error: "Request body is too large" });
     }
+    if (error instanceof DocumentUploadError) {
+      return response.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof multer.MulterError) {
+      const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      const message = status === 413
+        ? "The file exceeds the 10 MB size limit."
+        : "The upload request is invalid.";
+      return response.status(status).json({ error: message });
+    }
+    console.error(error);
     return response.status(500).json({ error: "Internal server error" });
   });
 
