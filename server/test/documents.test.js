@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { MongoStore } = require("connect-mongo");
-const { MongoClient } = require("mongodb");
+const { MongoClient, ObjectId } = require("mongodb");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const { RateLimiterMongo } = require("rate-limiter-flexible");
 const { createApp } = require("../src/app");
@@ -170,6 +170,7 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
 
   const owner = await createUser(runningServer, "Owner", "owner@example.com");
   const otherUser = await createUser(runningServer, "Other", "other@example.com");
+  const thirdUser = await createUser(runningServer, "Third", "third@example.com");
   const uploadResponse = await apiRequest(runningServer, "/api/documents", {
     method: "POST",
     cookie: owner.cookie,
@@ -251,6 +252,26 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   assert.equal(
     await responseStatus(apiRequest(
       runningServer,
+      `/api/documents/${document.id}/shares`,
+      {
+        method: "POST",
+        cookie: otherUser.cookie,
+        body: { email: thirdUser.user.email, permission: "view" },
+      },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      { method: "DELETE", cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
       `/api/documents/${randomUUID()}`,
       { cookie: owner.cookie },
     )),
@@ -277,6 +298,233 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   );
   assert.equal(staticFileRequest.status, 404);
   await staticFileRequest.arrayBuffer();
+
+  const emptyShareList = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    { cookie: owner.cookie },
+  );
+  assert.deepEqual((await emptyShareList.json()).shares, []);
+
+  const invalidPermission = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { email: otherUser.user.email, permission: "edit" },
+    },
+  );
+  assert.equal(invalidPermission.status, 400);
+  await invalidPermission.arrayBuffer();
+
+  const ownershipInjection = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: {
+        email: otherUser.user.email,
+        permission: "view",
+        ownerId: otherUser.user.id,
+      },
+    },
+  );
+  assert.equal(ownershipInjection.status, 400);
+  await ownershipInjection.arrayBuffer();
+
+  const missingRecipient = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { email: "missing@example.com", permission: "view" },
+    },
+  );
+  assert.equal(missingRecipient.status, 404);
+  await missingRecipient.arrayBuffer();
+
+  const viewShareResponse = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { email: ` ${otherUser.user.email.toUpperCase()} `, permission: "view" },
+    },
+  );
+  assert.equal(viewShareResponse.status, 201);
+  assert.equal((await viewShareResponse.json()).share.permission, "view");
+
+  const ownerShares = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    { cookie: owner.cookie },
+  );
+  const currentShares = (await ownerShares.json()).shares;
+  assert.equal(currentShares.length, 1);
+  assert.equal(currentShares[0].recipientId, otherUser.user.id);
+  assert.equal(currentShares[0].email, otherUser.user.email);
+  assert.equal(currentShares[0].permission, "view");
+
+  const sharedDocuments = await apiRequest(runningServer, "/api/documents", {
+    cookie: otherUser.cookie,
+  });
+  const sharedDocument = (await sharedDocuments.json()).documents[0];
+  assert.equal(sharedDocument.id, document.id);
+  assert.equal(sharedDocument.accessLevel, "view");
+
+  const viewDetailsResponse = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}`,
+    { cookie: otherUser.cookie },
+  );
+  const viewDetails = (await viewDetailsResponse.json()).document;
+  assert.equal(viewDetails.accessLevel, "view");
+  assert.equal(viewDetails.canManageShares, false);
+
+  const viewContent = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/view`,
+    { cookie: otherUser.cookie },
+  );
+  assert.equal(viewContent.status, 200);
+  assert.match(viewContent.headers.get("content-disposition"), /^inline;/);
+  assert.deepEqual(Buffer.from(await viewContent.arrayBuffer()), PNG_BYTES);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/content`,
+      { cookie: otherUser.cookie },
+    )),
+    403,
+  );
+
+  const recipientAttemptsShare = await responseStatus(apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: otherUser.cookie,
+      body: { email: thirdUser.user.email, permission: "download" },
+    },
+  ));
+  assert.equal(recipientAttemptsShare, 404);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      { method: "DELETE", cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      {
+        method: "PATCH",
+        cookie: otherUser.cookie,
+        body: { permission: "download" },
+      },
+    )),
+    404,
+  );
+
+  const changedPermission = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+    {
+      method: "PATCH",
+      cookie: owner.cookie,
+      body: { permission: "download" },
+    },
+  );
+  assert.equal(changedPermission.status, 200);
+  assert.equal((await changedPermission.json()).share.permission, "download");
+  const downloadAfterPermissionChange = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/content`,
+    { cookie: otherUser.cookie },
+  );
+  assert.equal(downloadAfterPermissionChange.status, 200);
+  assert.deepEqual(
+    Buffer.from(await downloadAfterPermissionChange.arrayBuffer()),
+    PNG_BYTES,
+  );
+
+  const revokeShare = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+    { method: "DELETE", cookie: owner.cookie },
+  );
+  assert.equal(revokeShare.status, 204);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/view`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/content`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  const documentsAfterRevocation = await apiRequest(runningServer, "/api/documents", {
+    cookie: otherUser.cookie,
+  });
+  assert.deepEqual((await documentsAfterRevocation.json()).documents, []);
+
+  await runningServer.db.collection("users").updateOne(
+    { _id: new ObjectId(thirdUser.user.id) },
+    { $set: { role: "admin" } },
+  );
+  const adminShare = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: thirdUser.cookie,
+      body: { email: otherUser.user.email, permission: "view" },
+    },
+  );
+  assert.equal(adminShare.status, 200);
+  await adminShare.arrayBuffer();
+  const adminCannotReadDocument = await responseStatus(apiRequest(
+    runningServer,
+    `/api/documents/${document.id}`,
+    { cookie: thirdUser.cookie },
+  ));
+  assert.equal(adminCannotReadDocument, 404);
+  const adminRevokesShare = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+    { method: "DELETE", cookie: thirdUser.cookie },
+  );
+  assert.equal(adminRevokesShare.status, 204);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
 
   const mismatchedType = await apiRequest(runningServer, "/api/documents", {
     method: "POST",

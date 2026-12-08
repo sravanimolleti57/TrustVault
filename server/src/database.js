@@ -13,6 +13,14 @@ async function initializeDatabase(db) {
     { ownerId: 1, uploadedAt: -1 },
     { name: "documents_owner_uploaded_at" },
   );
+  await db.collection("document_shares").createIndex(
+    { documentId: 1, recipientId: 1 },
+    { unique: true, name: "document_shares_document_recipient_unique" },
+  );
+  await db.collection("document_shares").createIndex(
+    { recipientId: 1, revokedAt: 1, documentId: 1 },
+    { name: "document_shares_recipient_active" },
+  );
   await db.collection("audit_state").updateOne(
     { _id: "global" },
     { $setOnInsert: { sequence: 0, hash: GENESIS_HASH } },

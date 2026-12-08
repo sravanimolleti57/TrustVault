@@ -3,7 +3,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
 const multer = require("multer");
+const { ObjectId } = require("mongodb");
+const { z } = require("zod");
 const { appendAuditEvent } = require("./audit/events");
+const {
+  authorizeDocumentAction,
+  listAccessibleDocuments,
+} = require("./authorization/documents");
 const { requireAuth } = require("./auth/middleware");
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -16,15 +22,31 @@ const FILE_TYPES = {
   ".jpg": { mimeType: "image/jpeg", signature: Buffer.from([0xff, 0xd8, 0xff]) },
   ".jpeg": { mimeType: "image/jpeg", signature: Buffer.from([0xff, 0xd8, 0xff]) },
 };
-const DOCUMENT_ID_PATTERN =
-  /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
-
 class DocumentUploadError extends Error {
   constructor(message, status) {
     super(message);
     this.name = "DocumentUploadError";
     this.status = status;
   }
+}
+
+const createShareSchema = z.object({
+  email: z.string().trim().max(254).email().transform((email) => email.toLowerCase()),
+  permission: z.enum(["view", "download"]),
+}).strict();
+const updateShareSchema = z.object({
+  permission: z.enum(["view", "download"]),
+}).strict();
+
+function validateShareBody(schema) {
+  return (request, response, next) => {
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) {
+      return response.status(400).json({ error: "Invalid share request" });
+    }
+    response.locals.validatedShare = parsed.data;
+    return next();
+  };
 }
 
 function isWithinDirectory(directory, candidate) {
@@ -108,7 +130,7 @@ async function sniffMimeType(filePath) {
   }
 }
 
-function publicDocument(document) {
+function publicDocument(document, access) {
   return {
     id: document._id,
     ownerId: document.ownerId,
@@ -117,6 +139,8 @@ function publicDocument(document) {
     fileSize: document.fileSize,
     uploadedAt: document.uploadedAt.toISOString(),
     isPrivate: true,
+    accessLevel: access.accessLevel,
+    canManageShares: access.canManageShares,
   };
 }
 
@@ -128,12 +152,37 @@ function removeFile(filePath) {
   });
 }
 
-function contentDisposition(filename) {
+function contentDisposition(filename, disposition) {
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `attachment; filename="download"; filename*=UTF-8''${encoded}`;
+  return `${disposition}; filename="download"; filename*=UTF-8''${encoded}`;
+}
+
+function streamDocument(response, document, storageDirectory, disposition, next) {
+  if (!/^[a-f\d]{64}$/.test(document.storageKey)) {
+    throw new Error("Stored document key is invalid");
+  }
+
+  response.set({
+    "Cache-Control": "private, no-store, max-age=0",
+    "Content-Disposition": contentDisposition(document.originalFilename, disposition),
+    "Content-Length": String(document.fileSize),
+    "Content-Type": document.mimeType,
+    "X-Content-Type-Options": "nosniff",
+  });
+  const stream = fs.createReadStream(
+    path.join(storageDirectory, document.storageKey),
+  );
+  stream.once("error", (error) => {
+    if (response.headersSent) {
+      response.destroy(error);
+    } else {
+      next(error);
+    }
+  });
+  stream.pipe(response);
 }
 
 function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
@@ -173,12 +222,10 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
 
   router.get("/", requireCurrentUser, async (request, response, next) => {
     try {
-      const documents = await db.collection("documents")
-        .find({ ownerId: request.user.id })
-        .sort({ uploadedAt: -1 })
-        .toArray();
+      const documents = await listAccessibleDocuments({ db, user: request.user });
       return response.status(200).json({
-        documents: documents.map(publicDocument),
+        documents: documents.map(({ document, ...access }) =>
+          publicDocument(document, access)),
       });
     } catch (error) {
       return next(error);
@@ -225,7 +272,12 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           },
         });
 
-        return response.status(201).json({ document: publicDocument(document) });
+        return response.status(201).json({
+          document: publicDocument(document, {
+            accessLevel: "owner",
+            canManageShares: true,
+          }),
+        });
       } catch (error) {
         try {
           if (document) {
@@ -245,19 +297,237 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
     },
   );
 
-  router.get("/:id", requireCurrentUser, async (request, response, next) => {
-    if (!DOCUMENT_ID_PATTERN.test(request.params.id)) {
-      return response.status(404).json({ error: "Document not found" });
-    }
-    try {
-      const document = await db.collection("documents").findOne({
-        _id: request.params.id,
-        ownerId: request.user.id,
-      });
-      if (!document) {
-        return response.status(404).json({ error: "Document not found" });
+  router.get(
+    "/:id/shares",
+    requireCurrentUser,
+    async (request, response, next) => {
+      try {
+        const { document } = await authorizeDocumentAction({
+          db,
+          user: request.user,
+          documentId: request.params.id,
+          action: "manage_shares",
+        });
+        const shares = await db.collection("document_shares")
+          .find({ documentId: document._id, revokedAt: null })
+          .sort({ createdAt: 1 })
+          .toArray();
+        const recipientIds = shares.map((share) => new ObjectId(share.recipientId));
+        const recipients = recipientIds.length === 0
+          ? []
+          : await db.collection("users")
+            .find({ _id: { $in: recipientIds } })
+            .project({ name: 1, email: 1 })
+            .toArray();
+        const recipientById = new Map(
+          recipients.map((recipient) => [recipient._id.toString(), recipient]),
+        );
+        return response.status(200).json({
+          shares: shares.flatMap((share) => {
+            const recipient = recipientById.get(share.recipientId);
+            return recipient ? [{
+              recipientId: share.recipientId,
+              name: recipient.name,
+              email: recipient.email,
+              permission: share.permission,
+              createdAt: share.createdAt.toISOString(),
+              updatedAt: share.updatedAt.toISOString(),
+            }] : [];
+          }),
+        });
+      } catch (error) {
+        return next(error);
       }
-      return response.status(200).json({ document: publicDocument(document) });
+    },
+  );
+
+  router.post(
+    "/:id/shares",
+    requireCurrentUser,
+    validateShareBody(createShareSchema),
+    async (request, response, next) => {
+      try {
+        const { document } = await authorizeDocumentAction({
+          db,
+          user: request.user,
+          documentId: request.params.id,
+          action: "manage_shares",
+        });
+        const { email, permission } = response.locals.validatedShare;
+        const recipient = await db.collection("users").findOne(
+          { email },
+          { projection: { _id: 1 } },
+        );
+        if (!recipient) {
+          return response.status(404).json({ error: "Recipient not found" });
+        }
+        const recipientId = recipient._id.toString();
+        if (recipientId === document.ownerId) {
+          return response.status(400).json({
+            error: "A document cannot be shared with its owner",
+          });
+        }
+
+        const now = new Date();
+        const filter = { documentId: document._id, recipientId };
+        let result;
+        try {
+          result = await db.collection("document_shares").updateOne(
+            filter,
+            {
+              $set: {
+                permission,
+                revokedAt: null,
+                updatedAt: now,
+                updatedBy: request.user.id,
+              },
+              $setOnInsert: {
+                createdAt: now,
+                createdBy: request.user.id,
+              },
+            },
+            { upsert: true },
+          );
+        } catch (error) {
+          if (error.code !== 11000) {
+            throw error;
+          }
+          result = await db.collection("document_shares").updateOne(
+            filter,
+            {
+              $set: {
+                permission,
+                revokedAt: null,
+                updatedAt: now,
+                updatedBy: request.user.id,
+              },
+            },
+          );
+        }
+        return response.status(result.upsertedCount === 1 ? 201 : 200).json({
+          share: {
+            recipientId,
+            email,
+            permission,
+            updatedAt: now.toISOString(),
+          },
+        });
+      } catch (error) {
+        return next(error);
+      }
+    },
+  );
+
+  router.patch(
+    "/:id/shares/:recipientId",
+    requireCurrentUser,
+    validateShareBody(updateShareSchema),
+    async (request, response, next) => {
+      try {
+        const { document } = await authorizeDocumentAction({
+          db,
+          user: request.user,
+          documentId: request.params.id,
+          action: "manage_shares",
+        });
+        if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
+          return response.status(404).json({ error: "Share not found" });
+        }
+        const now = new Date();
+        const result = await db.collection("document_shares").updateOne(
+          {
+            documentId: document._id,
+            recipientId: request.params.recipientId,
+            revokedAt: null,
+          },
+          {
+            $set: {
+              permission: response.locals.validatedShare.permission,
+              updatedAt: now,
+              updatedBy: request.user.id,
+            },
+          },
+        );
+        if (result.matchedCount !== 1) {
+          return response.status(404).json({ error: "Share not found" });
+        }
+        return response.status(200).json({
+          share: {
+            recipientId: request.params.recipientId,
+            permission: response.locals.validatedShare.permission,
+            updatedAt: now.toISOString(),
+          },
+        });
+      } catch (error) {
+        return next(error);
+      }
+    },
+  );
+
+  router.delete(
+    "/:id/shares/:recipientId",
+    requireCurrentUser,
+    async (request, response, next) => {
+      try {
+        const { document } = await authorizeDocumentAction({
+          db,
+          user: request.user,
+          documentId: request.params.id,
+          action: "manage_shares",
+        });
+        if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
+          return response.status(404).json({ error: "Share not found" });
+        }
+        const revokedAt = new Date();
+        const result = await db.collection("document_shares").updateOne(
+          {
+            documentId: document._id,
+            recipientId: request.params.recipientId,
+            revokedAt: null,
+          },
+          {
+            $set: {
+              revokedAt,
+              updatedAt: revokedAt,
+              updatedBy: request.user.id,
+            },
+          },
+        );
+        if (result.matchedCount !== 1) {
+          return response.status(404).json({ error: "Share not found" });
+        }
+        return response.status(204).end();
+      } catch (error) {
+        return next(error);
+      }
+    },
+  );
+
+  router.get("/:id", requireCurrentUser, async (request, response, next) => {
+    try {
+      const access = await authorizeDocumentAction({
+        db,
+        user: request.user,
+        documentId: request.params.id,
+        action: "view",
+      });
+      return response.status(200).json({
+        document: publicDocument(access.document, access),
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get("/:id/view", requireCurrentUser, async (request, response, next) => {
+    try {
+      const { document } = await authorizeDocumentAction({
+        db,
+        user: request.user,
+        documentId: request.params.id,
+        action: "view",
+      });
+      streamDocument(response, document, storageDirectory, "inline", next);
     } catch (error) {
       return next(error);
     }
@@ -267,39 +537,14 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
     "/:id/content",
     requireCurrentUser,
     async (request, response, next) => {
-      if (!DOCUMENT_ID_PATTERN.test(request.params.id)) {
-        return response.status(404).json({ error: "Document not found" });
-      }
       try {
-        const document = await db.collection("documents").findOne({
-          _id: request.params.id,
-          ownerId: request.user.id,
+        const { document } = await authorizeDocumentAction({
+          db,
+          user: request.user,
+          documentId: request.params.id,
+          action: "download",
         });
-        if (!document) {
-          return response.status(404).json({ error: "Document not found" });
-        }
-        if (!/^[a-f\d]{64}$/.test(document.storageKey)) {
-          throw new Error("Stored document key is invalid");
-        }
-
-        response.set({
-          "Cache-Control": "private, no-store, max-age=0",
-          "Content-Disposition": contentDisposition(document.originalFilename),
-          "Content-Length": String(document.fileSize),
-          "Content-Type": document.mimeType,
-          "X-Content-Type-Options": "nosniff",
-        });
-        const stream = fs.createReadStream(
-          path.join(storageDirectory, document.storageKey),
-        );
-        stream.once("error", (error) => {
-          if (response.headersSent) {
-            response.destroy(error);
-          } else {
-            next(error);
-          }
-        });
-        stream.pipe(response);
+        streamDocument(response, document, storageDirectory, "attachment", next);
       } catch (error) {
         return next(error);
       }

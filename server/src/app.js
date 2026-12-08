@@ -7,6 +7,7 @@ const {
   createDocumentRouter,
   resolveStorageDirectory,
 } = require("./documents");
+const { DocumentAuthorizationError } = require("./authorization/documents");
 const { SESSION_COOKIE_NAME } = require("./auth/middleware");
 const { createAuthRouter } = require("./auth/routes");
 
@@ -86,6 +87,9 @@ function createApp({
       return response.status(413).json({ error: "Request body is too large" });
     }
     if (error instanceof DocumentUploadError) {
+      return response.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof DocumentAuthorizationError) {
       return response.status(error.status).json({ error: error.message });
     }
     if (error instanceof multer.MulterError) {
