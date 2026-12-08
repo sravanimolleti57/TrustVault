@@ -1,6 +1,6 @@
 # TrustVault
 
-TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 3 delivers account registration, login, logout, persistent server-side sessions, private document uploads, owner-only retrieval, and a responsive UI. Public sharing is not implemented.
+TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 4 delivers account registration, login, logout, persistent server-side sessions, private document uploads, owner-scoped sharing, and a responsive UI. Documents are never made public.
 
 ## Technology
 
@@ -58,9 +58,14 @@ All request and response bodies use JSON unless noted.
 | `GET` | `/api/auth/me` | Authenticated | Reads the current account and role from MongoDB. |
 | `POST` | `/api/auth/logout` | Authenticated | Destroys the stored session and expires the session cookie; returns `204`. |
 | `POST` | `/api/documents` | Authenticated | Accepts multipart form data with one `file` field. Supports PDF, PNG, and JPEG up to 10 MB; returns private metadata. |
-| `GET` | `/api/documents` | Authenticated | Lists the current user's documents only. |
-| `GET` | `/api/documents/:id` | Authenticated, owner only | Returns document metadata; another owner's or unknown IDs return the same `404`. |
-| `GET` | `/api/documents/:id/content` | Authenticated, owner only | Streams the file as an attachment with `nosniff` and `no-store`; no public download URL is created. |
+| `GET` | `/api/documents` | Authenticated | Lists documents owned by the current user and documents actively shared with them. |
+| `GET` | `/api/documents/:id` | Authenticated, owner or active recipient | Returns document metadata; unknown and unauthorized IDs return the same `404`. |
+| `GET` | `/api/documents/:id/view` | Authenticated, owner or active recipient | Streams an inline preview. `view` and `download` grants may view; no public URL is created. |
+| `GET` | `/api/documents/:id/content` | Authenticated, owner or `download` recipient | Streams an attachment with `nosniff` and `no-store`. A `view` grant receives `403`. |
+| `GET` | `/api/documents/:id/shares` | Owner or admin | Lists active recipients and their permissions. |
+| `POST` | `/api/documents/:id/shares` | Owner or admin | Accepts `{ "email", "permission" }`; the email must belong to a registered user and permission must be exactly `view` or `download`. Re-sharing creates, updates, or reactivates the recipient's grant. |
+| `PATCH` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Accepts `{ "permission" }` to change an active grant. |
+| `DELETE` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Revokes an active grant immediately; returns `204`. |
 
 Passwords must be at least 12 characters and no more than bcrypt's 72-byte input limit. Registration normalizes the name and email, and rejects client-supplied role or ID fields. Registration does not automatically sign the user in.
 
@@ -75,12 +80,16 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 
 - Uploaded files are stored under `DOCUMENT_STORAGE_DIR`, outside the frontend and static directories, with unpredictable 256-bit storage keys. Original filenames are metadata only and are never used as filesystem paths.
 - Uploads are limited to 10 MB and PDF, PNG, and JPEG extensions. The server checks the file signature against the extension, ignores the client-provided MIME type, and rejects path separators and control characters in filenames.
-- Document IDs are random UUIDs. Every list, metadata, and content query is scoped to the authenticated owner. Invalid and unauthorized document IDs return the same `404` response.
-- Document files are private by default, are never exposed via static middleware or a public URL, and are served only through the authenticated owner-checked content endpoint. Responses use attachment disposition, `nosniff`, and `no-store`.
+- Document IDs are random UUIDs. Lists include only owned documents and documents with a current active grant; metadata and content operations authorize the current owner or active recipient. Unknown and unshared IDs return the same `404`; an active `view` grant receives `403` for download.
+- A centralized server authorization service reloads the document and current active share for each view, download, or share-management operation. There are no cached permission decisions. Inaccessible document IDs return `404`; an active `view` recipient attempting the download action receives `403`.
+- Sharing permissions are exactly `view` and `download`. Both can use the inline view endpoint; only owners and `download` recipients can use the attachment endpoint. The frontend hides download controls for `view` grants, but the server enforces the rule independently.
+- Owners and users whose current database role is `admin` may manage shares. Admin role alone does not grant document viewing or downloading. Recipients cannot add, update, or revoke grants. No document ownership mutation API exists.
+- MongoDB stores one share record per document and recipient, with a unique index and an explicit `revokedAt` status. Revocation is checked on every subsequent request; revoked grants are excluded from document listings and access checks. Only active grants appear in the owner/admin access list.
+- Document files are private by default, are never exposed via static middleware or a public URL, and are served only through authenticated endpoints. View responses are inline; download responses use attachment disposition. Both use `nosniff` and `no-store`.
 - MongoDB stores document ID, owner ID, original filename, random storage key, detected MIME type, byte size, upload timestamp, and private status. Each completed upload appends exactly one `document_upload` event to the existing hash-chained audit log.
 - Configure `DOCUMENT_STORAGE_DIR` to a persistent private disk in production. The default local directory is ignored by Git. Protect filesystem and database backups with the same care as the uploaded documents.
 
-Document sharing, malware scanning, encryption at rest, and complete production deployment are not implemented. Continue to treat the project as under development.
+Malware scanning, encryption at rest, and complete production deployment are not implemented. Continue to treat the project as under development.
 
 ## Tests and build
 
@@ -90,7 +99,7 @@ npm run build
 npm audit
 ```
 
-The authentication and document integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner-only listing and retrieval, upload auditing, unauthorized access, ID guessing, and path traversal attempts.
+The authentication, document, and sharing integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner and recipient listing/retrieval, upload auditing, view-only download denial, permission changes, immediate revocation, unauthorized share management, registered-recipient validation, role-based admin share management, ID guessing, and path traversal attempts.
 
 ## Deployment
 

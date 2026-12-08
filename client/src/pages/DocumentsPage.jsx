@@ -52,7 +52,9 @@ export default function DocumentsPage() {
       <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
         <div>
           <h2 id="documents-title" className="mb-2">My documents</h2>
-          <p className="text-secondary mb-0">Only you can view and download these files.</p>
+          <p className="text-secondary mb-0">
+            Your uploads and documents shared with your account.
+          </p>
         </div>
         <Link className="btn btn-primary" to="/documents/upload">Upload document</Link>
       </div>
@@ -88,7 +90,13 @@ export default function DocumentsPage() {
                   {new Date(document.uploadedAt).toLocaleDateString()}
                 </div>
               </div>
-              <span className="badge text-bg-light border">Private</span>
+              <span className="badge text-bg-light border">
+                {document.accessLevel === "owner"
+                  ? "Owner"
+                  : document.accessLevel === "view"
+                    ? "View only"
+                    : "Can download"}
+              </span>
             </li>
           ))}
         </ul>

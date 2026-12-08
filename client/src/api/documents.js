@@ -18,11 +18,28 @@ async function documentRequest(path, options = {}) {
 export const documentsApi = {
   list: () => documentRequest("/api/documents"),
   get: (id) => documentRequest(`/api/documents/${encodeURIComponent(id)}`),
+  shares: (id) => documentRequest(`/api/documents/${encodeURIComponent(id)}/shares`),
   upload: (file) => {
     const body = new FormData();
     body.append("file", file);
     return documentRequest("/api/documents", { method: "POST", body });
   },
+  share: (id, body) => documentRequest(
+    `/api/documents/${encodeURIComponent(id)}/shares`,
+    { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } },
+  ),
+  updateShare: (id, recipientId, permission) => documentRequest(
+    `/api/documents/${encodeURIComponent(id)}/shares/${encodeURIComponent(recipientId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ permission }),
+      headers: { "Content-Type": "application/json" },
+    },
+  ),
+  revokeShare: (id, recipientId) => documentRequest(
+    `/api/documents/${encodeURIComponent(id)}/shares/${encodeURIComponent(recipientId)}`,
+    { method: "DELETE" },
+  ),
   download: async (id) => {
     const response = await fetch(
       `/api/documents/${encodeURIComponent(id)}/content`,
