@@ -16,7 +16,7 @@ export default function LoginPage() {
     setIsSubmitting(true);
     try {
       await authApi.login({ email, password });
-      navigate("/account", { replace: true });
+      navigate("/dashboard", { replace: true });
     } catch (requestError) {
       setError(requestError.message);
     } finally {

@@ -970,3 +970,117 @@ test("audit trail records security actions once, verifies concurrent writes, and
     1,
   );
 });
+
+test("dashboard summaries use current document and permission data and admin metrics are restricted", async (context) => {
+  const replicaSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  const tempDirectory = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), "trustvault-dashboard-"),
+  );
+  let runningServer;
+  context.after(async () => {
+    await stopServer(runningServer);
+    await replicaSet.stop();
+    await fs.promises.rm(tempDirectory, { recursive: true, force: true });
+  });
+  runningServer = await startServer(
+    replicaSet.getUri(),
+    path.join(tempDirectory, "private-files"),
+  );
+
+  const owner = await createUser(runningServer, "Dashboard Owner", "dashboard-owner@example.com");
+  const recipient = await createUser(
+    runningServer,
+    "Dashboard Recipient",
+    "dashboard-recipient@example.com",
+  );
+  const initialDashboard = await apiRequest(runningServer, "/api/dashboard", {
+    cookie: owner.cookie,
+  });
+  assert.deepEqual(await initialDashboard.json(), {
+    ownedDocuments: 0,
+    documentsSharedWithOthers: 0,
+    documentsSharedWithMe: 0,
+  });
+  assert.equal(
+    await responseStatus(apiRequest(runningServer, "/api/admin/dashboard")),
+    401,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(runningServer, "/api/admin/dashboard", {
+      cookie: owner.cookie,
+    })),
+    403,
+  );
+
+  const upload = await apiRequest(runningServer, "/api/documents", {
+    method: "POST",
+    cookie: owner.cookie,
+    body: uploadForm("dashboard.png"),
+  });
+  assert.equal(upload.status, 201);
+  const { document } = await upload.json();
+  const grant = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares`,
+    {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { email: recipient.user.email, permission: "view" },
+    },
+  );
+  assert.equal(grant.status, 201);
+  await grant.arrayBuffer();
+
+  const ownerDashboard = await apiRequest(runningServer, "/api/dashboard", {
+    cookie: owner.cookie,
+  });
+  assert.deepEqual(await ownerDashboard.json(), {
+    ownedDocuments: 1,
+    documentsSharedWithOthers: 1,
+    documentsSharedWithMe: 0,
+  });
+  const recipientDashboard = await apiRequest(runningServer, "/api/dashboard", {
+    cookie: recipient.cookie,
+  });
+  assert.deepEqual(await recipientDashboard.json(), {
+    ownedDocuments: 0,
+    documentsSharedWithOthers: 0,
+    documentsSharedWithMe: 1,
+  });
+
+  const admin = await createUser(
+    runningServer,
+    "Dashboard Admin",
+    "dashboard-admin@example.com",
+  );
+  await runningServer.db.collection("users").updateOne(
+    { _id: new ObjectId(admin.user.id) },
+    { $set: { role: "admin" } },
+  );
+  const adminMetrics = await apiRequest(runningServer, "/api/admin/dashboard", {
+    cookie: admin.cookie,
+  });
+  assert.deepEqual(await adminMetrics.json(), {
+    users: 3,
+    documents: 1,
+    activeShares: 1,
+    auditEvents: 5,
+  });
+
+  const revoke = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/shares/${recipient.user.id}`,
+    { method: "DELETE", cookie: owner.cookie },
+  );
+  assert.equal(revoke.status, 204);
+  await revoke.arrayBuffer();
+  const recipientDashboardAfterRevoke = await apiRequest(
+    runningServer,
+    "/api/dashboard",
+    { cookie: recipient.cookie },
+  );
+  assert.equal(
+    (await recipientDashboardAfterRevoke.json()).documentsSharedWithMe,
+    0,
+  );
+});

@@ -9,7 +9,7 @@ function formatFileSize(size) {
     : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function DocumentsPage() {
+export default function DocumentsPage({ view = "owned" }) {
   const navigate = useNavigate();
   const [documents, setDocuments] = useState([]);
   const [error, setError] = useState("");
@@ -44,19 +44,31 @@ export default function DocumentsPage() {
     };
   }, [navigate]);
 
+  const visibleDocuments = documents.filter((document) =>
+    view === "shared"
+      ? document.accessLevel !== "owner"
+      : document.accessLevel === "owner");
+  const isSharedView = view === "shared";
+
   return (
     <section className="auth-card document-card" aria-labelledby="documents-title">
       <p className="text-primary text-uppercase fw-semibold small mb-2">
-        Your private library
+        {isSharedView ? "Documents shared with you" : "Your private library"}
       </p>
       <div className="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
         <div>
-          <h2 id="documents-title" className="mb-2">My documents</h2>
+          <h2 id="documents-title" className="mb-2">
+            {isSharedView ? "Shared with me" : "My documents"}
+          </h2>
           <p className="text-secondary mb-0">
-            Your uploads and documents shared with your account.
+            {isSharedView
+              ? "Documents other people have shared with your account."
+              : "Your private uploads and their current sharing status."}
           </p>
         </div>
-        <Link className="btn btn-primary" to="/documents/upload">Upload document</Link>
+        {!isSharedView && (
+          <Link className="btn btn-primary" to="/documents/upload">Upload document</Link>
+        )}
       </div>
 
       {isLoading && <p className="text-secondary">Loading your documents…</p>}
@@ -65,15 +77,21 @@ export default function DocumentsPage() {
           {error}
         </div>
       )}
-      {!isLoading && !error && documents.length === 0 && (
+      {!isLoading && !error && visibleDocuments.length === 0 && (
         <div className="document-empty">
-          <p className="mb-2">No documents yet.</p>
-          <p className="text-secondary mb-0">Upload a file to start your private library.</p>
+          <p className="mb-2">
+            {isSharedView ? "Nothing has been shared with you yet." : "No documents yet."}
+          </p>
+          <p className="text-secondary mb-0">
+            {isSharedView
+              ? "Newly shared documents will appear here."
+              : "Upload a file to start your private library."}
+          </p>
         </div>
       )}
-      {documents.length > 0 && (
+      {visibleDocuments.length > 0 && (
         <ul className="list-group document-list">
-          {documents.map((document) => (
+          {visibleDocuments.map((document) => (
             <li
               className="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-3"
               key={document.id}
@@ -102,7 +120,7 @@ export default function DocumentsPage() {
         </ul>
       )}
       <p className="text-center mt-4 mb-0">
-        <Link className="auth-link" to="/account">Back to account</Link>
+        <Link className="auth-link" to="/dashboard">Back to overview</Link>
       </p>
     </section>
   );

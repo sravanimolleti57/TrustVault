@@ -56,9 +56,9 @@ export default function AccountPage() {
   return (
     <section className="auth-card" aria-labelledby="account-title">
       <p className="text-primary text-uppercase fw-semibold small mb-2">
-        Account
+        Profile
       </p>
-      <h2 id="account-title" className="mb-2">Your TrustVault profile</h2>
+      <h2 id="account-title" className="mb-2">Your profile</h2>
       {isLoading && <p className="text-secondary mb-0">Loading your account…</p>}
       {error && (
         <div className="alert alert-danger py-2" role="alert" aria-live="polite">

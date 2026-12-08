@@ -123,9 +123,9 @@ export default function AuditPage() {
       )}
       <button
         className="btn btn-outline-primary mt-4"
-        onClick={() => navigate("/account")}
+        onClick={() => navigate("/profile")}
       >
-        Back to account
+        Back to profile
       </button>
     </section>
   );

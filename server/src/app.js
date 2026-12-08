@@ -10,6 +10,10 @@ const {
 const { DocumentAuthorizationError } = require("./authorization/documents");
 const { SESSION_COOKIE_NAME } = require("./auth/middleware");
 const { createAuthRouter } = require("./auth/routes");
+const {
+  createAdminDashboardRouter,
+  createDashboardRouter,
+} = require("./dashboard/routes");
 const { createAuditRouter } = require("./audit/routes");
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
@@ -72,6 +76,11 @@ function createApp({
       cookieOptions,
       storageDirectory: resolveStorageDirectory(documentStorageDirectory),
     }),
+  );
+  app.use("/api/dashboard", createDashboardRouter({ db, cookieOptions }));
+  app.use(
+    "/api/admin/dashboard",
+    createAdminDashboardRouter({ db, cookieOptions }),
   );
 
   app.use((_request, response) => {
