@@ -84,7 +84,8 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 - A centralized server authorization service reloads the document and current active share for each view, download, or share-management operation. There are no cached permission decisions. Inaccessible document IDs return `404`; an active `view` recipient attempting the download action receives `403`.
 - Sharing permissions are exactly `view` and `download`. Both can use the inline view endpoint; only owners and `download` recipients can use the attachment endpoint. The frontend hides download controls for `view` grants, but the server enforces the rule independently.
 - Owners and users whose current database role is `admin` may manage shares. Admin role alone does not grant document viewing or downloading. Recipients cannot add, update, or revoke grants. No document ownership mutation API exists.
-- MongoDB stores one share record per document and recipient, with a unique index and an explicit `revokedAt` status. Revocation is checked on every subsequent request; revoked grants are excluded from document listings and access checks. Only active grants appear in the owner/admin access list.
+- MongoDB stores one share record per document and recipient, with a unique index and an explicit `revokedAt` status. Every subsequent view, metadata, or download request checks the current database state; revoked grants are excluded from listings and access checks. No share tokens or permanent public links are issued.
+- Revocation and its `document_share_revoked` hash-chain event commit in one MongoDB transaction. Exactly one event is recorded per successful revocation; repeated attempts against an already revoked grant fail and do not add another event. Revocation blocks subsequent requests but cannot recall bytes already delivered.
 - Document files are private by default, are never exposed via static middleware or a public URL, and are served only through authenticated endpoints. View responses are inline; download responses use attachment disposition. Both use `nosniff` and `no-store`.
 - MongoDB stores document ID, owner ID, original filename, random storage key, detected MIME type, byte size, upload timestamp, and private status. Each completed upload appends exactly one `document_upload` event to the existing hash-chained audit log.
 - Configure `DOCUMENT_STORAGE_DIR` to a persistent private disk in production. The default local directory is ignored by Git. Protect filesystem and database backups with the same care as the uploaded documents.
@@ -99,7 +100,7 @@ npm run build
 npm audit
 ```
 
-The authentication, document, and sharing integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner and recipient listing/retrieval, upload auditing, view-only download denial, permission changes, immediate revocation, unauthorized share management, registered-recipient validation, role-based admin share management, ID guessing, and path traversal attempts.
+The authentication, document, and sharing integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, audit-chain integrity, upload validation, storage privacy, owner and recipient listing/retrieval, upload auditing, view-only download denial, permission changes, same-session/same-ID access after revocation, token-style requests after revocation, exactly-once revoke auditing, unauthorized share management, registered-recipient validation, role-based admin share management, ID guessing, and path traversal attempts.
 
 ## Deployment
 
