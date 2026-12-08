@@ -38,7 +38,8 @@ The Vite development server is available at `http://127.0.0.1:5173` and proxies 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `PORT` | No | Express port; defaults to `3000`. |
-| `NODE_ENV` | Production | Set to `production` in deployment to enable secure cookies and the one-proxy trust setting. |
+| `NODE_ENV` | Production | Set to `production` in deployment to enable secure cookies and the loopback proxy default. |
+| `TRUSTED_PROXY_ADDRESSES` | No | Comma-separated trusted reverse-proxy IPs/CIDRs. Production defaults to `loopback`; configure actual remote proxy addresses and require the proxy to sanitize forwarded headers before deployment. Untrusted forwarded headers are ignored. |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection URI. |
 | `MONGODB_DB_NAME` | Yes | Database name, default example is `trustvault`. |
 | `SESSION_SECRET` | Yes | At least 32 bytes; generate a unique value and keep it out of source control. |
@@ -76,6 +77,7 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 
 - Passwords are hashed with bcrypt (cost 12); only the hash is stored and it is never returned by the API.
 - Sessions use `express-session` with the MongoDB-backed `connect-mongo` store, a 12-hour lifetime, and a required environment-provided secret. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
+- Every unsafe HTTP method requires an exact same-origin `Origin` header; missing, `null`, malformed, and cross-origin values receive `403`. Keep the browser app and API on the same origin (the development Vite proxy preserves it); `SameSite=Lax` remains defense in depth.
 - Login regenerates the session ID before assigning the server-verified user ID. Authenticated requests reload the user and role from MongoDB; client-provided IDs and roles are not trusted. New accounts always receive the `user` role. Admin elevation is out-of-band; the registration API cannot create admins.
 - Login attempts are limited to five per IP per 15 minutes using MongoDB-backed counters. Store failures fail closed rather than bypassing the limiter.
 - Every successful login, upload, share or permission change, revoke, inline content view, and download creates exactly one audit event. Entries have a UUID event ID, server-generated timestamp, authenticated actor, action, nullable document ID, non-sensitive event metadata, previous hash, and current hash. Request bodies cannot set audit actors or timestamps.
@@ -110,7 +112,7 @@ npm run build
 npm audit
 ```
 
-The authentication, document, sharing, audit, and dashboard integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, one event per successful login/upload/share/permission-change/revoke/view/download, transactional audit failure handling, concurrent audit writes, full-chain and head verification, direct tamper detection, audit API read-only behavior, owner/admin audit access, live user/admin dashboard counts and role restrictions, upload validation, storage privacy, view-only download denial, immediate revocation, registered-recipient validation, ID guessing, and path traversal attempts. Browser smoke testing against a temporary MongoDB-backed API exercised registration, login, dashboard, upload, document details, share, permission changes, shared-with-me, view/download visibility, audit logs, profile, admin dashboard, and revoke confirmation. Latest Phase 7 validation: `npm test` passed all 7 tests and `npm run build` passed.
+The authentication, document, sharing, audit, dashboard, and Phase 8 security integration tests use a temporary MongoDB replica set. They check registration and login security, session expiration and logout, CSRF rejection, forwarded-IP spoof resistance, one event per successful security action, transactional audit failure handling, concurrent grant/revoke and audit writes, full-chain verification and tamper detection, audit API read-only behavior, live user/admin dashboard counts and role restrictions, upload validation, storage privacy, view-only download denial, immediate revocation, registered-recipient validation, ID guessing, and path traversal attempts. Browser smoke testing against a temporary MongoDB-backed API exercised registration, login, dashboard, upload, document details, share, permission changes, shared-with-me, view/download visibility, audit logs, profile, admin dashboard, and revoke confirmation. Phase 8 actual test procedures and outcomes are recorded in [SECURITY-TEST-REPORT.md](./SECURITY-TEST-REPORT.md). On 2026-12-08, `npm test` passed all 23 tests, `npm run build` passed, and `npm audit` reported 0 vulnerabilities.
 
 ## Deployment
 
