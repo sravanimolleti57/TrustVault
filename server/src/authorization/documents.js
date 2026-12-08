@@ -31,7 +31,13 @@ function validateCurrentUser(user) {
   }
 }
 
-async function authorizeDocumentAction({ db, user, documentId, action }) {
+async function authorizeDocumentAction({
+  db,
+  user,
+  documentId,
+  action,
+  session,
+}) {
   validateCurrentUser(user);
   if (!DOCUMENT_ACTIONS.includes(action)) {
     throw new Error("Unsupported document action");
@@ -40,7 +46,11 @@ async function authorizeDocumentAction({ db, user, documentId, action }) {
     throw notFound();
   }
 
-  const document = await db.collection("documents").findOne({ _id: documentId });
+  const sessionOptions = session ? { session } : {};
+  const document = await db.collection("documents").findOne(
+    { _id: documentId },
+    sessionOptions,
+  );
   if (!document) {
     throw notFound();
   }
@@ -57,11 +67,14 @@ async function authorizeDocumentAction({ db, user, documentId, action }) {
     return { document, accessLevel: "owner", canManageShares };
   }
 
-  const share = await db.collection("document_shares").findOne({
-    documentId,
-    recipientId: user.id,
-    revokedAt: null,
-  });
+  const share = await db.collection("document_shares").findOne(
+    {
+      documentId,
+      recipientId: user.id,
+      revokedAt: null,
+    },
+    sessionOptions,
+  );
   if (!share || !VALID_PERMISSIONS.includes(share.permission)) {
     throw notFound();
   }

@@ -9,6 +9,7 @@ const { MongoClient, ObjectId } = require("mongodb");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const { RateLimiterMongo } = require("rate-limiter-flexible");
 const { createApp } = require("../src/app");
+const { hashAuditEvent } = require("../src/audit/chain");
 const { initializeDatabase } = require("../src/database");
 const { resolveStorageDirectory } = require("../src/documents");
 
@@ -144,6 +145,11 @@ function rawMultipart(filename, bytes) {
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ]);
   return { boundary, body };
+}
+
+function auditEventHasValidHash(event) {
+  const { _id, hash, ...payload } = event;
+  return hashAuditEvent(payload) === hash;
 }
 
 test("documents are validated, private, owner-scoped, and audited", async (context) => {
@@ -384,6 +390,12 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   assert.equal(currentShares[0].recipientId, otherUser.user.id);
   assert.equal(currentShares[0].email, otherUser.user.email);
   assert.equal(currentShares[0].permission, "view");
+  const storedShare = await runningServer.db.collection("document_shares").findOne({
+    documentId: document.id,
+    recipientId: otherUser.user.id,
+  });
+  assert.equal("token" in storedShare, false);
+  assert.equal("shareToken" in storedShare, false);
 
   const sharedDocuments = await apiRequest(runningServer, "/api/documents", {
     cookie: otherUser.cookie,
@@ -471,12 +483,61 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
     PNG_BYTES,
   );
 
-  const revokeShare = await apiRequest(
-    runningServer,
-    `/api/documents/${document.id}/shares/${otherUser.user.id}`,
-    { method: "DELETE", cookie: owner.cookie },
+  const concurrentRevokes = await Promise.all([
+    apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      { method: "DELETE", cookie: owner.cookie },
+    ),
+    apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      { method: "DELETE", cookie: owner.cookie },
+    ),
+  ]);
+  const concurrentRevokeStatuses = await Promise.all(
+    concurrentRevokes.map(async (response) => {
+      await response.arrayBuffer();
+      return response.status;
+    }),
   );
-  assert.equal(revokeShare.status, 204);
+  assert.deepEqual(concurrentRevokeStatuses.sort((left, right) => left - right), [204, 404]);
+  const ownerRevokeEvents = await runningServer.db.collection("audit_events")
+    .find({ action: "document_share_revoked" })
+    .toArray();
+  assert.equal(ownerRevokeEvents.length, 1);
+  assert.equal(ownerRevokeEvents[0].actorId, owner.user.id);
+  assert.equal(ownerRevokeEvents[0].documentId, document.id);
+  assert.deepEqual(ownerRevokeEvents[0].details, {
+    recipientId: otherUser.user.id,
+    permission: "download",
+  });
+  assert.equal(auditEventHasValidHash(ownerRevokeEvents[0]), true);
+  const revokedGrant = await runningServer.db.collection("document_shares").findOne({
+    documentId: document.id,
+    recipientId: otherUser.user.id,
+  });
+  assert.ok(revokedGrant.revokedAt instanceof Date);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/shares/${otherUser.user.id}`,
+      { method: "DELETE", cookie: owner.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await runningServer.db.collection("audit_events")
+      .countDocuments({ action: "document_share_revoked" }),
+    1,
+  );
+  const authenticatedAfterRevocation = await apiRequest(
+    runningServer,
+    "/api/auth/me",
+    { cookie: otherUser.cookie },
+  );
+  assert.equal(authenticatedAfterRevocation.status, 200);
+  await authenticatedAfterRevocation.arrayBuffer();
   assert.equal(
     await responseStatus(apiRequest(
       runningServer,
@@ -488,7 +549,7 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   assert.equal(
     await responseStatus(apiRequest(
       runningServer,
-      `/api/documents/${document.id}/view`,
+      `/api/documents/${document.id}/view?shareToken=${randomUUID()}`,
       { cookie: otherUser.cookie },
     )),
     404,
@@ -549,6 +610,27 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
     { method: "DELETE", cookie: thirdUser.cookie },
   );
   assert.equal(adminRevokesShare.status, 204);
+  const revokeEvents = await runningServer.db.collection("audit_events")
+    .find({ action: "document_share_revoked" })
+    .sort({ sequence: 1 })
+    .toArray();
+  assert.equal(revokeEvents.length, 2);
+  assert.deepEqual(
+    revokeEvents.map((event) => event.actorId),
+    [owner.user.id, thirdUser.user.id],
+  );
+  assert.deepEqual(
+    revokeEvents.map((event) => event.details.permission),
+    ["download", "view"],
+  );
+  assert.ok(revokeEvents.every(auditEventHasValidHash));
+  for (const event of revokeEvents) {
+    const previousEvent = await runningServer.db.collection("audit_events").findOne({
+      sequence: event.sequence - 1,
+    });
+    assert.ok(previousEvent);
+    assert.equal(event.previousHash, previousEvent.hash);
+  }
   assert.equal(
     await responseStatus(apiRequest(
       runningServer,

@@ -5,8 +5,12 @@ const express = require("express");
 const multer = require("multer");
 const { ObjectId } = require("mongodb");
 const { z } = require("zod");
-const { appendAuditEvent } = require("./audit/events");
 const {
+  appendAuditEvent,
+  appendAuditEventInTransaction,
+} = require("./audit/events");
+const {
+  DocumentAuthorizationError,
   authorizeDocumentAction,
   listAccessibleDocuments,
 } = require("./authorization/documents");
@@ -468,37 +472,66 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
     "/:id/shares/:recipientId",
     requireCurrentUser,
     async (request, response, next) => {
+      if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
+        return response.status(404).json({ error: "Share not found" });
+      }
+
+      const session = client.startSession();
       try {
-        const { document } = await authorizeDocumentAction({
-          db,
-          user: request.user,
-          documentId: request.params.id,
-          action: "revoke_share",
-        });
-        if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
-          return response.status(404).json({ error: "Share not found" });
-        }
         const revokedAt = new Date();
-        const result = await db.collection("document_shares").updateOne(
-          {
+        await session.withTransaction(async () => {
+          const { document } = await authorizeDocumentAction({
+            db,
+            user: request.user,
+            documentId: request.params.id,
+            action: "revoke_share",
+            session,
+          });
+          const shareFilter = {
             documentId: document._id,
             recipientId: request.params.recipientId,
             revokedAt: null,
-          },
-          {
-            $set: {
-              revokedAt,
-              updatedAt: revokedAt,
-              updatedBy: request.user.id,
+          };
+          const share = await db.collection("document_shares")
+            .findOne(shareFilter, { session });
+          if (!share) {
+            throw new DocumentAuthorizationError("Share not found", 404);
+          }
+          const result = await db.collection("document_shares").updateOne(
+            shareFilter,
+            {
+              $set: {
+                revokedAt,
+                updatedAt: revokedAt,
+                updatedBy: request.user.id,
+              },
             },
-          },
-        );
-        if (result.matchedCount !== 1) {
-          return response.status(404).json({ error: "Share not found" });
-        }
+            { session },
+          );
+          if (result.matchedCount !== 1) {
+            throw new DocumentAuthorizationError("Share not found", 404);
+          }
+          await appendAuditEventInTransaction({
+            db,
+            session,
+            actorId: request.user.id,
+            action: "document_share_revoked",
+            documentId: document._id,
+            details: {
+              recipientId: request.params.recipientId,
+              permission: share.permission,
+            },
+          });
+        }, {
+          readConcern: { level: "snapshot" },
+          writeConcern: { w: "majority" },
+          readPreference: "primary",
+        });
         return response.status(204).end();
       } catch (error) {
         return next(error);
+      } finally {
+        await session.endSession();
       }
     },
   );
