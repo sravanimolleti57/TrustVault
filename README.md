@@ -1,6 +1,6 @@
 # TrustVault
 
-TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 6 adds an authenticated audit dashboard to account registration, login, persistent server-side sessions, private document uploads, owner-scoped sharing, and immediate revocation. Documents are never made public.
+TrustVault is a private document application being developed for the SnovaSys hackathon. Phase 7 delivers a responsive security dashboard and navigation over account registration, login, persistent server-side sessions, private uploads, owner-scoped sharing, immediate revocation, and tamper-evident audit logs. Documents are never made public.
 
 ## Technology
 
@@ -67,6 +67,8 @@ All request and response bodies use JSON unless noted.
 | `PATCH` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Accepts `{ "permission" }` to change an active grant. |
 | `DELETE` | `/api/documents/:id/shares/:recipientId` | Owner or admin | Revokes an active grant immediately; returns `204`. |
 | `GET` | `/api/audit` | Authenticated; own login events and events for owned documents, or all events for an admin | Returns up to 200 authorized recent events, the full-chain verification result, and per-event verification status. There are no audit create, update, or delete endpoints. |
+| `GET` | `/api/dashboard` | Authenticated | Returns live counts for owned documents, documents actively shared with others, and documents actively shared with the current user. |
+| `GET` | `/api/admin/dashboard` | Admin | Returns live platform totals for users, documents, active shares, and audit events. |
 
 Passwords must be at least 12 characters and no more than bcrypt's 72-byte input limit. Registration normalizes the name and email, and rejects client-supplied role or ID fields. Registration does not automatically sign the user in.
 
@@ -80,6 +82,11 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 - Audit entries use recursively key-sorted JSON serialization and SHA-256. A single MongoDB audit-chain head is advanced in the same transaction as each event insert; concurrent writers contend on that head and transaction retries serialize them. Upload metadata, share changes, and revocations are committed atomically with their events. Login is reported successful only after its event commits; failed login auditing destroys its newly saved session. View/download events commit before any file bytes are streamed, and a failed mandatory audit write returns an error without sending the file.
 - `verifyAuditChain` verifies every sequence, previous-hash link, event hash, event ID uniqueness, and the stored chain head. `GET /api/audit` is read-only: ordinary users see their own login events and events for their documents; admins can read all audit events. The dashboard shows actor, action, document, timestamp, and verification state. The API has no audit modification or deletion routes.
 - The hash chain provides tamper evidence, not absolute protection from a privileged database administrator who can rewrite the events and head consistently. There is no independent external audit anchor.
+
+- The React app shell checks the server-side session with `GET /api/auth/me`; authentication is never sourced from `localStorage`. Its sidebar links to Overview, My Documents, Shared With Me, Upload, Audit Logs, and Profile. Admin Dashboard appears only for users whose current server-loaded role is `admin`.
+- The dashboard cards and admin metrics come from the authenticated `/api/dashboard` and admin-only `/api/admin/dashboard` endpoints. Recent activity comes from the authorized audit API; no sample or hard-coded dashboard counts are shown.
+- My Documents and Shared With Me are separate views over the backend's current authorized document list. Access labels distinguish owner, view-only, and download access. Document details link to dedicated Share Document and Manage Permissions pages; recipient-specific actions are hidden in the UI while all permissions continue to be enforced by server routes.
+- Permission changes and revocations use the existing document share APIs. Revocation has a confirmation dialog explaining its immediate effect and that already delivered bytes cannot be recalled. Upload, share, permissions, audit, profile, and admin pages display loading, empty, and error states where applicable.
 
 - Uploaded files are stored under `DOCUMENT_STORAGE_DIR`, outside the frontend and static directories, with unpredictable 256-bit storage keys. Original filenames are metadata only and are never used as filesystem paths.
 - Uploads are limited to 10 MB and PDF, PNG, and JPEG extensions. The server checks the file signature against the extension, ignores the client-provided MIME type, and rejects path separators and control characters in filenames.
@@ -103,7 +110,7 @@ npm run build
 npm audit
 ```
 
-The authentication, document, sharing, and audit integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, one event per successful login/upload/share/permission-change/revoke/view/download, transactional audit failure handling, concurrent audit writes, full-chain and head verification, direct tamper detection, audit API read-only behavior, owner/admin audit access, unauthorized audit-history denial, upload validation, storage privacy, view-only download denial, immediate revocation, registered-recipient validation, ID guessing, and path traversal attempts. Latest Phase 6 validation: `npm test` passed all 6 tests and `npm run build` passed.
+The authentication, document, sharing, audit, and dashboard integration tests use a temporary MongoDB replica set. They check registration and login security, sessions and rate limiting, one event per successful login/upload/share/permission-change/revoke/view/download, transactional audit failure handling, concurrent audit writes, full-chain and head verification, direct tamper detection, audit API read-only behavior, owner/admin audit access, live user/admin dashboard counts and role restrictions, upload validation, storage privacy, view-only download denial, immediate revocation, registered-recipient validation, ID guessing, and path traversal attempts. Browser smoke testing against a temporary MongoDB-backed API exercised registration, login, dashboard, upload, document details, share, permission changes, shared-with-me, view/download visibility, audit logs, profile, admin dashboard, and revoke confirmation. Latest Phase 7 validation: `npm test` passed all 7 tests and `npm run build` passed.
 
 ## Deployment
 
