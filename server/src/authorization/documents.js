@@ -1,7 +1,13 @@
 const DOCUMENT_ID_PATTERN =
   /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
 const VALID_PERMISSIONS = ["view", "download"];
-const DOCUMENT_ACTIONS = ["view", "download", "manage_shares"];
+const SHARE_MANAGEMENT_ACTIONS = [
+  "list_shares",
+  "create_share",
+  "update_share",
+  "revoke_share",
+];
+const DOCUMENT_ACTIONS = ["view", "download", ...SHARE_MANAGEMENT_ACTIONS];
 
 class DocumentAuthorizationError extends Error {
   constructor(message, status) {
@@ -41,7 +47,7 @@ async function authorizeDocumentAction({ db, user, documentId, action }) {
 
   const isOwner = document.ownerId === user.id;
   const canManageShares = isOwner || user.role === "admin";
-  if (action === "manage_shares") {
+  if (SHARE_MANAGEMENT_ACTIONS.includes(action)) {
     if (!canManageShares) {
       throw notFound();
     }

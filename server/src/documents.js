@@ -306,7 +306,7 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           db,
           user: request.user,
           documentId: request.params.id,
-          action: "manage_shares",
+          action: "list_shares",
         });
         const shares = await db.collection("document_shares")
           .find({ documentId: document._id, revokedAt: null })
@@ -351,7 +351,7 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           db,
           user: request.user,
           documentId: request.params.id,
-          action: "manage_shares",
+          action: "create_share",
         });
         const { email, permission } = response.locals.validatedShare;
         const recipient = await db.collection("users").findOne(
@@ -428,7 +428,7 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           db,
           user: request.user,
           documentId: request.params.id,
-          action: "manage_shares",
+          action: "update_share",
         });
         if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
           return response.status(404).json({ error: "Share not found" });
@@ -473,7 +473,7 @@ function createDocumentRouter({ client, db, cookieOptions, storageDirectory }) {
           db,
           user: request.user,
           documentId: request.params.id,
-          action: "manage_shares",
+          action: "revoke_share",
         });
         if (!/^[a-f\d]{24}$/i.test(request.params.recipientId)) {
           return response.status(404).json({ error: "Share not found" });

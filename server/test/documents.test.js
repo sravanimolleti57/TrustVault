@@ -228,6 +228,14 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   assert.match(download.headers.get("cache-control"), /no-store/);
   assert.match(download.headers.get("content-disposition"), /^attachment;/);
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
+  const ownerView = await apiRequest(
+    runningServer,
+    `/api/documents/${document.id}/view`,
+    { cookie: owner.cookie },
+  );
+  assert.equal(ownerView.status, 200);
+  assert.match(ownerView.headers.get("content-disposition"), /^inline;/);
+  assert.deepEqual(Buffer.from(await ownerView.arrayBuffer()), PNG_BYTES);
 
   const otherList = await apiRequest(runningServer, "/api/documents", {
     cookie: otherUser.cookie,
@@ -245,6 +253,14 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
     await responseStatus(apiRequest(
       runningServer,
       `/api/documents/${document.id}/content`,
+      { cookie: otherUser.cookie },
+    )),
+    404,
+  );
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/view`,
       { cookie: otherUser.cookie },
     )),
     404,
@@ -505,12 +521,28 @@ test("documents are validated, private, owner-scoped, and audited", async (conte
   );
   assert.equal(adminShare.status, 200);
   await adminShare.arrayBuffer();
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}`,
+      { cookie: otherUser.cookie },
+    )),
+    200,
+  );
   const adminCannotReadDocument = await responseStatus(apiRequest(
     runningServer,
     `/api/documents/${document.id}`,
     { cookie: thirdUser.cookie },
   ));
   assert.equal(adminCannotReadDocument, 404);
+  assert.equal(
+    await responseStatus(apiRequest(
+      runningServer,
+      `/api/documents/${document.id}/content`,
+      { cookie: thirdUser.cookie },
+    )),
+    404,
+  );
   const adminRevokesShare = await apiRequest(
     runningServer,
     `/api/documents/${document.id}/shares/${otherUser.user.id}`,
