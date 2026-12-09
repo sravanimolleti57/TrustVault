@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/auth.js";
 import { documentsApi } from "../api/documents.js";
 
@@ -11,9 +11,15 @@ function formatFileSize(size) {
 
 export default function DocumentsPage({ view = "owned" }) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [documents, setDocuments] = useState([]);
+  const [searchInput, setSearchInput] = useState(searchParams.get("search") || "");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    setSearchInput(searchParams.get("search") || "");
+  }, [searchParams]);
 
   useEffect(() => {
     let active = true;
@@ -47,8 +53,17 @@ export default function DocumentsPage({ view = "owned" }) {
   const visibleDocuments = documents.filter((document) =>
     view === "shared"
       ? document.accessLevel !== "owner"
-      : document.accessLevel === "owner");
+      : document.accessLevel === "owner").filter((document) => {
+    const query = searchInput.trim().toLowerCase();
+    return !query || `${document.originalFilename} ${document.mimeType}`.toLowerCase().includes(query);
+  });
   const isSharedView = view === "shared";
+
+  function handleSearch(event) {
+    event.preventDefault();
+    const query = searchInput.trim();
+    setSearchParams(query ? { search: query } : {});
+  }
 
   return (
     <section className="auth-card document-card" aria-labelledby="documents-title">
@@ -70,6 +85,28 @@ export default function DocumentsPage({ view = "owned" }) {
           <Link className="btn btn-primary" to="/documents/upload">Upload document</Link>
         )}
       </div>
+
+      <form className="library-toolbar" role="search" onSubmit={handleSearch}>
+        <label className="library-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <circle cx="10.8" cy="10.8" r="6.3" />
+            <path d="m15.4 15.4 4.1 4.1" />
+          </svg>
+          <input
+            aria-label="Filter documents"
+            autoComplete="off"
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Filter by file name or type"
+            type="search"
+            value={searchInput}
+          />
+        </label>
+        <span className="library-count">
+          {isLoading
+            ? "Loading library"
+            : `${visibleDocuments.length} ${visibleDocuments.length === 1 ? "document" : "documents"}`}
+        </span>
+      </form>
 
       {isLoading && (
         <div className="document-skeleton-list" role="status">
@@ -96,14 +133,31 @@ export default function DocumentsPage({ view = "owned" }) {
             </svg>
           </span>
           <strong>
-            {isSharedView ? "Nothing has been shared with you yet." : "Your library is ready."}
+            {searchInput.trim()
+              ? "No documents match this search."
+              : isSharedView
+                ? "Nothing has been shared with you yet."
+                : "Your library is ready."}
           </strong>
           <p className="text-secondary mb-0">
-            {isSharedView
-              ? "Newly shared documents will appear here."
-              : "Upload a file to start your private library."}
+            {searchInput.trim()
+              ? "Try a different file name or type."
+              : isSharedView
+                ? "Newly shared documents will appear here."
+                : "Upload a file to start your private library."}
           </p>
-          {!isSharedView && (
+          {searchInput.trim() ? (
+            <button
+              className="btn btn-outline-primary mt-3"
+              onClick={() => {
+                setSearchInput("");
+                setSearchParams({});
+              }}
+              type="button"
+            >
+              Clear search
+            </button>
+          ) : !isSharedView && (
             <Link className="btn btn-primary mt-3" to="/documents/upload">
               Upload your first document
             </Link>

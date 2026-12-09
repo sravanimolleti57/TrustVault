@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, authApi } from "../api/auth.js";
 
 const navigation = [
-  { to: "/dashboard", label: "Overview", icon: "overview", end: true },
+  { to: "/dashboard", label: "Dashboard", icon: "overview", end: true },
   { to: "/documents", label: "My documents", icon: "documents" },
   { to: "/shared", label: "Shared with me", icon: "shared" },
-  { to: "/documents/upload", label: "Upload document", icon: "upload" },
+  { to: "/documents/upload", label: "Upload documents", icon: "upload" },
   { to: "/audit", label: "Audit logs", icon: "audit" },
   { to: "/profile", label: "Profile", icon: "profile" },
 ];
@@ -110,6 +110,8 @@ export default function AppShell() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isNavigationOpen, setIsNavigationOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const profileMenuRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -136,7 +138,20 @@ export default function AppShell() {
 
   useEffect(() => {
     setIsNavigationOpen(false);
+    if (profileMenuRef.current) profileMenuRef.current.open = false;
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (location.pathname === "/documents") {
+      setSearchTerm(new URLSearchParams(location.search).get("search") || "");
+    }
+  }, [location.pathname, location.search]);
+
+  function handleSearch(event) {
+    event.preventDefault();
+    const query = searchTerm.trim();
+    navigate(query ? `/documents?search=${encodeURIComponent(query)}` : "/documents");
+  }
 
   async function handleSignOut() {
     setError("");
@@ -246,13 +261,54 @@ export default function AppShell() {
           >
             <NavigationIcon name="menu" />
           </button>
-          <div>
+          <div className="dashboard-topbar-heading">
             <p className="topbar-eyebrow">TRUSTVAULT WORKSPACE</p>
             <h1>{pageTitle(location.pathname)}</h1>
           </div>
-          <div className="topbar-profile">
-            <span className="topbar-greeting">Signed in as</span>
-            <strong>{user.name}</strong>
+          <div className="topbar-actions">
+            <form className="topbar-search" role="search" onSubmit={handleSearch}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <circle cx="10.8" cy="10.8" r="6.3" />
+                <path d="m15.4 15.4 4.1 4.1" />
+              </svg>
+              <input
+                aria-label="Search documents"
+                placeholder="Search documents"
+                type="search"
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+              />
+              <button className="visually-hidden" type="submit">Search</button>
+            </form>
+            <Link className="topbar-activity" to="/audit" aria-label="View security activity">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <path d="M12 3.5 19 6v5.5c0 4.2-2.85 7.35-7 9-4.15-1.65-7-4.8-7-9V6l7-2.5Z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>Activity</span>
+            </Link>
+            <details className="profile-menu" ref={profileMenuRef}>
+              <summary className="profile-trigger">
+                <span className="user-avatar" aria-hidden="true">{initials(user.name)}</span>
+                <span className="profile-trigger-copy">
+                  <strong>{user.name}</strong>
+                  <small>{user.role === "admin" ? "Administrator" : "Account"}</small>
+                </span>
+                <svg className="profile-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <path d="m7 10 5 5 5-5" />
+                </svg>
+              </summary>
+              <div className="profile-menu-panel">
+                <div className="profile-menu-user">
+                  <strong>{user.name}</strong>
+                  <small>{user.email}</small>
+                </div>
+                <Link to="/profile">Your profile</Link>
+                <button type="button" onClick={handleSignOut} disabled={isSigningOut}>
+                  {isSigningOut ? "Signing out…" : "Sign out"}
+                </button>
+              </div>
+            </details>
           </div>
         </header>
         <main className="dashboard-content">

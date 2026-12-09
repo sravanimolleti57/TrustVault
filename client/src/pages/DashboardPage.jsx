@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { ApiError } from "../api/auth.js";
 import { getAuditTrail } from "../api/audit.js";
 import { dashboardApi } from "../api/dashboard.js";
@@ -13,15 +13,41 @@ const ACTION_LABELS = {
   document_download: "Downloaded a document",
 };
 
+const metricIcons = {
+  owned: (
+    <>
+      <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
+      <path d="M14 3.75v4h4M9 12h6M9 15.5h6" />
+    </>
+  ),
+  shared: (
+    <>
+      <circle cx="8" cy="8" r="3" />
+      <circle cx="17" cy="16" r="3" />
+      <path d="m10.5 10 4 4M14.2 7.5h4v4" />
+    </>
+  ),
+  received: (
+    <>
+      <path d="M4 13h4l2 3h4l2-3h4v6H4v-6Z" />
+      <path d="M12 3v8m-3-3 3 3 3-3" />
+    </>
+  ),
+};
+
 function formatTime(timestamp) {
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString();
 }
 
-function MetricCard({ label, value, detail, to, accent }) {
+function MetricCard({ label, value, detail, to, accent, icon }) {
   const content = (
     <>
-      <span className={`metric-icon ${accent}`} aria-hidden="true" />
+      <span className={`metric-icon ${accent}`} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          {metricIcons[icon]}
+        </svg>
+      </span>
       <span className="metric-label">{label}</span>
       <strong className="metric-value">{value}</strong>
       <span className="metric-detail">{detail}</span>
@@ -34,6 +60,7 @@ function MetricCard({ label, value, detail, to, accent }) {
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { user } = useOutletContext();
   const [summary, setSummary] = useState(null);
   const [activity, setActivity] = useState([]);
   const [error, setError] = useState("");
@@ -66,7 +93,7 @@ export default function DashboardPage() {
       <section className="welcome-panel">
         <div>
           <p className="section-eyebrow">YOUR SECURE WORKSPACE</p>
-          <h2>Everything important, in one place.</h2>
+          <h2>Welcome back, {user.name.split(/\s+/)[0]}.</h2>
           <p>Manage your private documents and review who has access.</p>
         </div>
         <Link className="btn btn-light welcome-action" to="/documents/upload">
@@ -103,6 +130,7 @@ export default function DashboardPage() {
                 detail="Private in your library"
                 to="/documents"
                 accent="metric-icon-blue"
+                icon="owned"
               />
               <MetricCard
                 label="Shared with others"
@@ -110,6 +138,7 @@ export default function DashboardPage() {
                 detail="Documents with active access"
                 to="/documents"
                 accent="metric-icon-violet"
+                icon="shared"
               />
               <MetricCard
                 label="Shared with me"
@@ -117,6 +146,7 @@ export default function DashboardPage() {
                 detail="Available to your account"
                 to="/shared"
                 accent="metric-icon-green"
+                icon="received"
               />
             </div>
           </section>
