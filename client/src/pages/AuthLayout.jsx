@@ -1,6 +1,8 @@
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 
 export default function AuthLayout() {
+  const location = useLocation();
+
   return (
     <div className="auth-layout">
       <aside className="auth-brand d-none d-lg-flex">
@@ -23,7 +25,9 @@ export default function AuthLayout() {
           <span className="brand-mark" aria-hidden="true">TV</span>
           <span>TrustVault</span>
         </Link>
-        <Outlet />
+        <div className="route-transition" key={location.pathname}>
+          <Outlet />
+        </div>
         <p className="auth-footer mb-0">TrustVault · SnovaSys Hackathon</p>
       </main>
     </div>

@@ -71,7 +71,17 @@ export default function DocumentsPage({ view = "owned" }) {
         )}
       </div>
 
-      {isLoading && <p className="text-secondary">Loading your documents…</p>}
+      {isLoading && (
+        <div className="document-skeleton-list" role="status">
+          <span className="visually-hidden">Loading your documents…</span>
+          {[0, 1, 2].map((row) => (
+            <div className="document-skeleton-row" aria-hidden="true" key={row}>
+              <span className="skeleton-line skeleton-line-wide" />
+              <span className="skeleton-line skeleton-line-short" />
+            </div>
+          ))}
+        </div>
+      )}
       {error && (
         <div className="alert alert-danger py-2" role="alert" aria-live="polite">
           {error}
@@ -79,14 +89,25 @@ export default function DocumentsPage({ view = "owned" }) {
       )}
       {!isLoading && !error && visibleDocuments.length === 0 && (
         <div className="document-empty">
-          <p className="mb-2">
-            {isSharedView ? "Nothing has been shared with you yet." : "No documents yet."}
-          </p>
+          <span className="empty-state-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+              <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
+              <path d="M14 3.75v4h4M9 12h6M9 15.5h6" />
+            </svg>
+          </span>
+          <strong>
+            {isSharedView ? "Nothing has been shared with you yet." : "Your library is ready."}
+          </strong>
           <p className="text-secondary mb-0">
             {isSharedView
               ? "Newly shared documents will appear here."
               : "Upload a file to start your private library."}
           </p>
+          {!isSharedView && (
+            <Link className="btn btn-primary mt-3" to="/documents/upload">
+              Upload your first document
+            </Link>
+          )}
         </div>
       )}
       {visibleDocuments.length > 0 && (

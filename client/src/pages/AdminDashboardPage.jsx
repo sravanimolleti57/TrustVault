@@ -55,9 +55,12 @@ export default function AdminDashboardPage() {
 
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       {!summary && !error && (
-        <div className="dashboard-loading" role="status">
-          <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
-          Loading platform metrics…
+        <div className="dashboard-loading dashboard-skeleton" role="status">
+          <span className="visually-hidden">Loading platform metrics…</span>
+          <div className="skeleton-grid skeleton-grid-four" aria-hidden="true">
+            {[0, 1, 2, 3].map((card) => <span className="skeleton-card" key={card} />)}
+          </div>
+          <span className="skeleton-panel" aria-hidden="true" />
         </div>
       )}
       {summary && (

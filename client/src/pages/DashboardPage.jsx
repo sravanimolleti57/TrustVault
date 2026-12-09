@@ -76,9 +76,14 @@ export default function DashboardPage() {
 
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       {!summary && !error && (
-        <div className="dashboard-loading" role="status">
-          <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
-          Loading your dashboard…
+        <div className="dashboard-loading dashboard-skeleton" role="status">
+          <span className="visually-hidden">Loading your dashboard…</span>
+          <div className="skeleton-grid" aria-hidden="true">
+            <span className="skeleton-card" />
+            <span className="skeleton-card" />
+            <span className="skeleton-card" />
+          </div>
+          <span className="skeleton-panel" aria-hidden="true" />
         </div>
       )}
       {summary && (
@@ -125,7 +130,16 @@ export default function DashboardPage() {
               <Link className="text-link" to="/audit">View audit logs</Link>
             </div>
             {activity.length === 0 ? (
-              <p className="empty-state mb-0">No recent activity is available.</p>
+              <div className="empty-state mb-0">
+                <span className="empty-state-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <path d="M12 3.5 19 6v5.5c0 4.2-2.85 7.35-7 9-4.15-1.65-7-4.8-7-9V6l7-2.5Z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <strong>You're all caught up</strong>
+                <p className="mb-0">New security activity will appear here.</p>
+              </div>
             ) : (
               <ul className="activity-list">
                 {activity.map((event) => (

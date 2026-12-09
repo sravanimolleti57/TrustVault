@@ -3,13 +3,78 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { ApiError, authApi } from "../api/auth.js";
 
 const navigation = [
-  { to: "/dashboard", label: "Overview", icon: "OV", end: true },
-  { to: "/documents", label: "My documents", icon: "MY" },
-  { to: "/shared", label: "Shared with me", icon: "SH" },
-  { to: "/documents/upload", label: "Upload document", icon: "UP" },
-  { to: "/audit", label: "Audit logs", icon: "AU" },
-  { to: "/profile", label: "Profile", icon: "PR" },
+  { to: "/dashboard", label: "Overview", icon: "overview", end: true },
+  { to: "/documents", label: "My documents", icon: "documents" },
+  { to: "/shared", label: "Shared with me", icon: "shared" },
+  { to: "/documents/upload", label: "Upload document", icon: "upload" },
+  { to: "/audit", label: "Audit logs", icon: "audit" },
+  { to: "/profile", label: "Profile", icon: "profile" },
 ];
+
+const navigationIcons = {
+  overview: (
+    <>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+    </>
+  ),
+  documents: (
+    <>
+      <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
+      <path d="M14 3.75v4h4M9 12h6M9 15.5h6" />
+    </>
+  ),
+  shared: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3.75 19a5.25 5.25 0 0 1 10.5 0M16 5.5a3 3 0 0 1 0 5.75M17 14a4.5 4.5 0 0 1 3.25 4.25" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15V4.5M8 8.5l4-4 4 4" />
+      <path d="M5 14.5v4a1.75 1.75 0 0 0 1.75 1.75h10.5A1.75 1.75 0 0 0 19 18.5v-4" />
+    </>
+  ),
+  audit: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.25 2" />
+    </>
+  ),
+  profile: (
+    <>
+      <circle cx="12" cy="8" r="3.25" />
+      <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+    </>
+  ),
+  admin: (
+    <>
+      <path d="M12 3.5 19 6v5.5c0 4.2-2.85 7.35-7 9-4.15-1.65-7-4.8-7-9V6l7-2.5Z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+};
+
+function NavigationIcon({ name }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {navigationIcons[name]}
+    </svg>
+  );
+}
 
 function pageTitle(pathname) {
   if (pathname.startsWith("/documents/") && pathname.endsWith("/share")) {
@@ -91,8 +156,11 @@ export default function AppShell() {
   if (isLoading) {
     return (
       <main className="app-loading" role="status">
-        <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
-        Checking your secure session…
+        <div className="app-loading-card">
+          <span className="brand-mark" aria-hidden="true">TV</span>
+          <span className="skeleton-line skeleton-line-wide" aria-hidden="true" />
+          <span className="visually-hidden">Checking your secure session…</span>
+        </div>
       </main>
     );
   }
@@ -108,7 +176,7 @@ export default function AppShell() {
   }
 
   const links = user.role === "admin"
-    ? [...navigation, { to: "/admin", label: "Admin dashboard", icon: "AD" }]
+    ? [...navigation, { to: "/admin", label: "Admin dashboard", icon: "admin" }]
     : navigation;
 
   return (
@@ -141,7 +209,9 @@ export default function AppShell() {
               to={item.to}
               onClick={() => setIsNavigationOpen(false)}
             >
-              <span className="sidebar-link-icon" aria-hidden="true">{item.icon}</span>
+              <span className="sidebar-link-icon">
+                <NavigationIcon name={item.icon} />
+              </span>
               <span>{item.label}</span>
             </NavLink>
           ))}
@@ -174,7 +244,7 @@ export default function AppShell() {
             aria-expanded={isNavigationOpen}
             onClick={() => setIsNavigationOpen(true)}
           >
-            <span aria-hidden="true">☰</span>
+            <NavigationIcon name="menu" />
           </button>
           <div>
             <p className="topbar-eyebrow">TRUSTVAULT WORKSPACE</p>
@@ -191,7 +261,9 @@ export default function AppShell() {
               {error}
             </div>
           )}
-          <Outlet context={{ user }} />
+          <div className="route-transition" key={location.pathname}>
+            <Outlet context={{ user }} />
+          </div>
         </main>
       </div>
     </div>
