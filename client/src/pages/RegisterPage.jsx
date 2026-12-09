@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { authApi } from "../api/auth.js";
+import PasswordField from "../components/PasswordField.jsx";
 
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -80,18 +81,16 @@ export default function RegisterPage() {
         </div>
         <div className="mb-3">
           <label className="form-label" htmlFor="register-password">Password</label>
-          <input
+          <PasswordField
             autoComplete="new-password"
-            className="form-control"
             id="register-password"
             name="password"
-            type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={12}
             maxLength={128}
             required
-            aria-describedby="password-hint"
+            describedBy="password-hint"
           />
           <div className="form-text" id="password-hint">
             Use at least 12 characters. Passwords are never returned by the API.
@@ -101,12 +100,10 @@ export default function RegisterPage() {
           <label className="form-label" htmlFor="register-confirm-password">
             Confirm password
           </label>
-          <input
+          <PasswordField
             autoComplete="new-password"
-            className="form-control"
             id="register-confirm-password"
             name="confirmPassword"
-            type="password"
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
             minLength={12}
@@ -115,7 +112,12 @@ export default function RegisterPage() {
           />
         </div>
         <button className="btn btn-primary auth-submit w-100" disabled={isSubmitting}>
-          {isSubmitting ? "Creating account…" : "Create account"}
+          {isSubmitting ? (
+            <>
+              <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
+              Creating account…
+            </>
+          ) : "Create account"}
         </button>
       </form>
 

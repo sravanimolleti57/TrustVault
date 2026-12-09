@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { authApi } from "../api/auth.js";
+import PasswordField from "../components/PasswordField.jsx";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -62,12 +63,10 @@ export default function LoginPage() {
         </div>
         <div className="mb-4">
           <label className="form-label" htmlFor="login-password">Password</label>
-          <input
+          <PasswordField
             autoComplete="current-password"
-            className="form-control"
             id="login-password"
             name="password"
-            type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={12}
@@ -76,7 +75,12 @@ export default function LoginPage() {
           />
         </div>
         <button className="btn btn-primary auth-submit w-100" disabled={isSubmitting}>
-          {isSubmitting ? "Signing in…" : "Sign in"}
+          {isSubmitting ? (
+            <>
+              <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
+              Signing in…
+            </>
+          ) : "Sign in"}
         </button>
       </form>
 
