@@ -10,9 +10,17 @@ const {
 } = require("../src/app");
 
 test("health endpoint returns status and baseline security headers", async (context) => {
+  let databaseAvailable = true;
   const app = createApp({
     client: {},
-    db: {},
+    db: {
+      command: async () => {
+        if (!databaseAvailable) {
+          throw new Error("database credentials and connection details must not leak");
+        }
+        return { ok: 1 };
+      },
+    },
     loginLimiter: new RateLimiterMemory({ points: 5, duration: 900 }),
     sessionStore: new session.MemoryStore(),
     sessionSecret: "health-test-session-secret-with-more-than-32-bytes",
@@ -29,9 +37,19 @@ test("health endpoint returns status and baseline security headers", async (cont
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.deepEqual(body, { status: "ok" });
+  assert.deepEqual(body, { status: "ok", database: "connected" });
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-powered-by"), null);
+
+  databaseAvailable = false;
+  const unavailableResponse = await fetch(`http://127.0.0.1:${address.port}/api/health`);
+  assert.equal(unavailableResponse.status, 503);
+  const unavailableBody = await unavailableResponse.json();
+  assert.deepEqual(unavailableBody, {
+    status: "error",
+    database: "unavailable",
+  });
+  assert.equal(JSON.stringify(unavailableBody).includes("credentials"), false);
 });
 
 test("production session cookies use Secure, HttpOnly, and SameSite=Lax", () => {

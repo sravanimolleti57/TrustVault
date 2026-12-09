@@ -54,7 +54,7 @@ All request and response bodies use JSON unless noted.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | Public | API process health. |
+| `GET` | `/api/health` | Public | API and MongoDB readiness; returns `200` with `database: "connected"` or `503` with `database: "unavailable"`. |
 | `POST` | `/api/auth/register` | Public | Accepts `{ "name", "email", "password" }`; creates a `user` account and returns its public profile. Duplicate normalized emails return `409`. |
 | `POST` | `/api/auth/login` | Public, rate-limited | Accepts `{ "email", "password" }`; on success regenerates the session and returns the public profile. Invalid credentials return `401`; throttled requests return `429`. |
 | `GET` | `/api/auth/me` | Authenticated | Reads the current account and role from MongoDB. |

@@ -156,8 +156,24 @@ function createApp({
     cookie: cookieOptions,
   }));
 
-  app.get("/api/health", (_request, response) => {
-    response.status(200).json({ status: "ok" });
+  app.get("/api/health", async (_request, response) => {
+    try {
+      await db.command({ ping: 1 });
+    } catch (error) {
+      console.error(
+        "MongoDB health check failed.",
+        error instanceof Error ? error.name : "Unknown error",
+      );
+      return response.status(503).json({
+        status: "error",
+        database: "unavailable",
+      });
+    }
+
+    return response.status(200).json({
+      status: "ok",
+      database: "connected",
+    });
   });
   app.use(
     "/api/auth",
