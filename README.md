@@ -42,7 +42,7 @@ The Vite development server is available at `http://127.0.0.1:5173` and proxies 
 | `TRUSTED_PROXY_ADDRESSES` | No | Comma-separated trusted reverse-proxy IPs/CIDRs. Production defaults to `loopback`; configure actual remote proxy addresses and require the proxy to sanitize forwarded headers before deployment. Untrusted forwarded headers are ignored. |
 | `CORS_ALLOWED_ORIGINS` | No | Comma-separated exact browser origins allowed to call the API with credentials. Development defaults to `http://127.0.0.1:5173`; configure production frontend origins explicitly, without paths or wildcard values. |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection URI. |
-| `MONGODB_DB_NAME` | Yes | Database name, default example is `trustvault`. |
+| `MONGODB_DB_NAME` | Yes | Exact MongoDB database name. The URI in `.env` does not specify a database path; use the existing project database name `TrustVault` exactly, including case. |
 | `SESSION_SECRET` | Yes | At least 32 bytes; generate a unique value and keep it out of source control. |
 | `DOCUMENT_STORAGE_DIR` | No | Private document storage directory. Defaults to `server/private-storage`; must not be inside the frontend, `public`, or `static` directories. |
 
