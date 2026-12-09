@@ -3,7 +3,11 @@ const { once } = require("node:events");
 const test = require("node:test");
 const session = require("express-session");
 const { RateLimiterMemory } = require("rate-limiter-flexible");
-const { createApp, createSessionCookieOptions } = require("../src/app");
+const {
+  createApp,
+  createSessionCookieOptions,
+  normalizeAllowedOrigins,
+} = require("../src/app");
 
 test("health endpoint returns status and baseline security headers", async (context) => {
   const app = createApp({
@@ -37,5 +41,71 @@ test("production session cookies use Secure, HttpOnly, and SameSite=Lax", () => 
     sameSite: "lax",
     path: "/",
     maxAge: 12 * 60 * 60 * 1000,
+  });
+});
+
+test("CORS allowlist rejects wildcard origins", () => {
+  assert.throws(() => normalizeAllowedOrigins(["*"]), /Invalid CORS origin/);
+});
+
+test("configured frontend origin receives credentialed CORS and preflight support", async (context) => {
+  const frontendOrigin = "http://127.0.0.1:5173";
+  const app = createApp({
+    client: {},
+    db: {},
+    loginLimiter: new RateLimiterMemory({ points: 5, duration: 900 }),
+    sessionStore: new session.MemoryStore(),
+    sessionSecret: "cors-test-session-secret-with-more-than-32-bytes",
+    production: false,
+    allowedOrigins: [frontendOrigin],
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  const preflight = await fetch(`${url}/api/auth/register`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: frontendOrigin,
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type, x-csrf-token",
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), frontendOrigin);
+  assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+  assert.match(preflight.headers.get("access-control-allow-methods"), /\bPOST\b/);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /X-CSRF-Token/i);
+
+  const unauthorized = await fetch(`${url}/api/auth/me`, {
+    headers: { Origin: frontendOrigin },
+  });
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.headers.get("access-control-allow-origin"), frontendOrigin);
+
+  const rejectedPreflight = await fetch(`${url}/api/auth/register`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://untrusted.example",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type",
+    },
+  });
+  assert.equal(rejectedPreflight.status, 403);
+
+  const rejectedMutation = await fetch(`${url}/api/auth/register`, {
+    method: "POST",
+    headers: {
+      Origin: "https://untrusted.example",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  assert.equal(rejectedMutation.status, 403);
+  assert.deepEqual(await rejectedMutation.json(), {
+    error: "Cross-origin request rejected",
   });
 });

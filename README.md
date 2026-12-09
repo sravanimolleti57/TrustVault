@@ -40,6 +40,7 @@ The Vite development server is available at `http://127.0.0.1:5173` and proxies 
 | `PORT` | No | Express port; defaults to `3000`. |
 | `NODE_ENV` | Production | Set to `production` in deployment to enable secure cookies and the loopback proxy default. |
 | `TRUSTED_PROXY_ADDRESSES` | No | Comma-separated trusted reverse-proxy IPs/CIDRs. Production defaults to `loopback`; configure actual remote proxy addresses and require the proxy to sanitize forwarded headers before deployment. Untrusted forwarded headers are ignored. |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated exact browser origins allowed to call the API with credentials. Development defaults to `http://127.0.0.1:5173`; configure production frontend origins explicitly, without paths or wildcard values. |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection URI. |
 | `MONGODB_DB_NAME` | Yes | Database name, default example is `trustvault`. |
 | `SESSION_SECRET` | Yes | At least 32 bytes; generate a unique value and keep it out of source control. |
@@ -77,7 +78,7 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 
 - Passwords are hashed with bcrypt (cost 12); only the hash is stored and it is never returned by the API.
 - Sessions use `express-session` with the MongoDB-backed `connect-mongo` store, a 12-hour lifetime, and a required environment-provided secret. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
-- Every unsafe HTTP method requires an exact same-origin `Origin` header; missing, `null`, malformed, and cross-origin values receive `403`. Keep the browser app and API on the same origin (the development Vite proxy preserves it); `SameSite=Lax` remains defense in depth.
+- Every unsafe HTTP method requires a valid `Origin` matching the API origin or an exact `CORS_ALLOWED_ORIGINS` entry; missing, `null`, malformed, and untrusted origins receive `403`. Credentialed CORS responses reflect only trusted origins, and preflight methods/headers are explicitly restricted. The development Vite proxy changes the upstream `Host`, so its browser origin must be configured; `SameSite=Lax` remains defense in depth.
 - Login regenerates the session ID before assigning the server-verified user ID. Authenticated requests reload the user and role from MongoDB; client-provided IDs and roles are not trusted. New accounts always receive the `user` role. Admin elevation is out-of-band; the registration API cannot create admins.
 - Login attempts are limited to five per IP per 15 minutes using MongoDB-backed counters. Store failures fail closed rather than bypassing the limiter.
 - Every successful login, upload, share or permission change, revoke, inline content view, and download creates exactly one audit event. Entries have a UUID event ID, server-generated timestamp, authenticated actor, action, nullable document ID, non-sensitive event metadata, previous hash, and current hash. Request bodies cannot set audit actors or timestamps.

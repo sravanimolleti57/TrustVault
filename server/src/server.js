@@ -16,6 +16,10 @@ async function start() {
   const trustedProxyAddresses = (
     process.env.TRUSTED_PROXY_ADDRESSES || (production ? "loopback" : "")
   ).split(",").map((address) => address.trim()).filter(Boolean);
+  const allowedOrigins = (
+    process.env.CORS_ALLOWED_ORIGINS ??
+      (production ? "" : "http://127.0.0.1:5173")
+  ).split(",").map((origin) => origin.trim()).filter(Boolean);
 
   if (!mongoUri || !dbName) {
     throw new Error("MONGODB_URI and MONGODB_DB_NAME must be configured");
@@ -57,6 +61,7 @@ async function start() {
       sessionSecret,
       production,
       trustedProxyAddresses,
+      allowedOrigins,
       documentStorageDirectory: process.env.DOCUMENT_STORAGE_DIR,
     });
     const server = await new Promise((resolve, reject) => {

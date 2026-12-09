@@ -68,6 +68,7 @@ async function startServer(uri) {
       sessionStore,
       sessionSecret: SESSION_SECRET,
       production: true,
+      allowedOrigins: ["http://127.0.0.1:5173"],
     });
     const server = await new Promise((resolve, reject) => {
       const httpServer = app.listen(0, "127.0.0.1", () => resolve(httpServer));
@@ -150,6 +151,7 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
 
   const registerResponse = await request(runningServer, "/api/auth/register", {
     method: "POST",
+    headers: { Origin: "http://127.0.0.1:5173" },
     body: {
       name: "  Ada Lovelace  ",
       email: " ADA@EXAMPLE.COM ",
@@ -176,6 +178,7 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
 
   const duplicateResponse = await request(runningServer, "/api/auth/register", {
     method: "POST",
+    headers: { Origin: "http://127.0.0.1:5173" },
     body: {
       name: "Another Name",
       email: " ADA@EXAMPLE.COM ",

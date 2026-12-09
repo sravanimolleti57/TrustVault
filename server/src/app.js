@@ -18,30 +18,90 @@ const { createAuditRouter } = require("./audit/routes");
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const CORS_METHODS = ["GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS"];
+const CORS_METHOD_SET = new Set(CORS_METHODS);
+const CORS_HEADERS = ["Content-Type", "X-CSRF-Token", "X-Requested-With"];
+const CORS_HEADER_SET = new Set(CORS_HEADERS.map((header) => header.toLowerCase()));
 
-function requireSameOriginForMutations(request, response, next) {
-  if (SAFE_METHODS.has(request.method)) {
-    return next();
+function normalizeAllowedOrigins(origins) {
+  if (!Array.isArray(origins)) {
+    throw new TypeError("Allowed CORS origins must be provided as an array");
   }
 
-  const origin = request.get("Origin");
-  let requestOrigin;
+  return new Set(origins.map((origin) => {
+    let parsed;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error(`Invalid CORS origin: ${origin}`);
+    }
+
+    if (!["http:", "https:"].includes(parsed.protocol) ||
+      parsed.origin !== origin || parsed.username || parsed.password) {
+      throw new Error(`Invalid CORS origin: ${origin}`);
+    }
+    return origin;
+  }));
+}
+
+function isValidOrigin(origin) {
+  if (!origin || origin === "null") {
+    return false;
+  }
+
   try {
-    requestOrigin = new URL(`${request.protocol}://${request.get("host")}`).origin;
+    const parsed = new URL(origin);
+    return ["http:", "https:"].includes(parsed.protocol) && parsed.origin === origin;
   } catch {
-    return response.status(403).json({ error: "Cross-origin request rejected" });
+    return false;
   }
+}
 
+function requestOrigin(request) {
   try {
-    if (!origin || origin === "null" || new URL(origin).origin !== origin ||
-      origin !== requestOrigin) {
+    const origin = new URL(`${request.protocol}://${request.get("host")}`);
+    return ["http:", "https:"].includes(origin.protocol) ? origin.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function createCorsAndOriginMiddleware(allowedOrigins) {
+  return (request, response, next) => {
+    const origin = request.get("Origin");
+    const requestUrlOrigin = requestOrigin(request);
+    const trustedOrigin = isValidOrigin(origin) &&
+      (origin === requestUrlOrigin || allowedOrigins.has(origin));
+
+    if (trustedOrigin) {
+      response.vary("Origin");
+      response.set("Access-Control-Allow-Origin", origin);
+      response.set("Access-Control-Allow-Credentials", "true");
+      response.set("Access-Control-Allow-Methods", CORS_METHODS.join(", "));
+      response.set("Access-Control-Allow-Headers", CORS_HEADERS.join(", "));
+    }
+
+    if (request.method === "OPTIONS" &&
+      request.get("Access-Control-Request-Method")) {
+      const requestedMethod = request.get("Access-Control-Request-Method").toUpperCase();
+      const requestedHeaders = (request.get("Access-Control-Request-Headers") || "")
+        .split(",")
+        .map((header) => header.trim().toLowerCase())
+        .filter(Boolean);
+
+      if (!trustedOrigin || !CORS_METHOD_SET.has(requestedMethod) ||
+        requestedHeaders.some((header) => !CORS_HEADER_SET.has(header))) {
+        return response.status(403).json({ error: "Cross-origin request rejected" });
+      }
+      return response.status(204).end();
+    }
+
+    if (!SAFE_METHODS.has(request.method) && !trustedOrigin) {
       return response.status(403).json({ error: "Cross-origin request rejected" });
     }
-  } catch {
-    return response.status(403).json({ error: "Cross-origin request rejected" });
-  }
 
-  return next();
+    return next();
+  };
 }
 
 function createSessionCookieOptions(production) {
@@ -63,6 +123,7 @@ function createApp({
   production,
   documentStorageDirectory,
   trustedProxyAddresses = production ? ["loopback"] : [],
+  allowedOrigins: configuredAllowedOrigins,
 }) {
   if (!client || !db || !loginLimiter || !sessionStore) {
     throw new Error("Authentication services must be configured before creating the app");
@@ -73,6 +134,10 @@ function createApp({
 
   const app = express();
   const cookieOptions = createSessionCookieOptions(Boolean(production));
+  const allowedOrigins = normalizeAllowedOrigins(
+    configuredAllowedOrigins ??
+      (production ? [] : ["http://127.0.0.1:5173"]),
+  );
 
   app.set(
     "trust proxy",
@@ -81,7 +146,7 @@ function createApp({
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(express.json({ limit: "16kb" }));
-  app.use(requireSameOriginForMutations);
+  app.use(createCorsAndOriginMiddleware(allowedOrigins));
   app.use(session({
     name: SESSION_COOKIE_NAME,
     secret: sessionSecret,
@@ -148,4 +213,8 @@ function createApp({
   return app;
 }
 
-module.exports = { createApp, createSessionCookieOptions };
+module.exports = {
+  createApp,
+  createSessionCookieOptions,
+  normalizeAllowedOrigins,
+};
