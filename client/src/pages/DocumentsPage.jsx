@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/auth.js";
 import { documentsApi } from "../api/documents.js";
+import DocumentTypeIcon from "../components/DocumentTypeIcon.jsx";
 
 function formatFileSize(size) {
   return size < 1024 * 1024
@@ -171,16 +172,19 @@ export default function DocumentsPage({ view = "owned" }) {
               className="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-3"
               key={document.id}
             >
-              <div className="min-w-0">
-                <Link
-                  className="document-name"
-                  to={`/documents/${encodeURIComponent(document.id)}`}
-                >
-                  {document.originalFilename}
-                </Link>
-                <div className="small text-secondary mt-1">
-                  {document.mimeType} · {formatFileSize(document.fileSize)} ·{" "}
-                  {new Date(document.uploadedAt).toLocaleDateString()}
+              <div className="document-row-main">
+                <DocumentTypeIcon mimeType={document.mimeType} />
+                <div className="min-w-0">
+                  <Link
+                    className="document-name"
+                    to={`/documents/${encodeURIComponent(document.id)}`}
+                  >
+                    {document.originalFilename}
+                  </Link>
+                  <div className="small text-secondary mt-1">
+                    {document.mimeType} · {formatFileSize(document.fileSize)} ·{" "}
+                    {new Date(document.uploadedAt).toLocaleDateString()}
+                  </div>
                 </div>
               </div>
               <span className="badge text-bg-light border">

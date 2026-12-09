@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api/auth.js";
 import { documentsApi } from "../api/documents.js";
+import DocumentTypeIcon from "../components/DocumentTypeIcon.jsx";
 
 function formatFileSize(size) {
   return size < 1024 * 1024
@@ -90,7 +91,10 @@ export default function DocumentDetailsPage() {
               {location.state.notice}
             </div>
           )}
-          <h2 id="document-title" className="mb-3">{document.originalFilename}</h2>
+          <div className="document-details-heading">
+            <DocumentTypeIcon mimeType={document.mimeType} />
+            <h2 id="document-title" className="mb-3">{document.originalFilename}</h2>
+          </div>
           <p className="text-secondary mb-4">
             This document is private. Access is checked by the server for every request.
           </p>

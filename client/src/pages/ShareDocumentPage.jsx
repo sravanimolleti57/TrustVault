@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, authApi } from "../api/auth.js";
 import { documentsApi } from "../api/documents.js";
+import DocumentTypeIcon from "../components/DocumentTypeIcon.jsx";
 
 export default function ShareDocumentPage() {
   const { id } = useParams();
@@ -72,7 +73,7 @@ export default function ShareDocumentPage() {
       {canManageShares && (
         <>
           <div className="document-context">
-            <span className="context-icon" aria-hidden="true">DOC</span>
+            <DocumentTypeIcon mimeType={document?.mimeType} />
             <span>
               <strong>{document?.originalFilename || "Document access"}</strong>
               <small>
