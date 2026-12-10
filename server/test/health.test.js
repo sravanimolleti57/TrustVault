@@ -141,6 +141,17 @@ test("configured frontend origin receives credentialed CORS and preflight suppor
   assert.deepEqual(await rejectedMutation.json(), {
     error: "Cross-origin request rejected",
   });
+
+  const malformedJson = await fetch(`${url}/api/auth/register`, {
+    method: "POST",
+    headers: {
+      Origin: frontendOrigin,
+      "Content-Type": "application/json",
+    },
+    body: "{",
+  });
+  assert.equal(malformedJson.status, 400);
+  assert.equal(malformedJson.headers.get("access-control-allow-origin"), frontendOrigin);
 });
 
 test("default CORS allows the deployed Vercel origin and local Vite origins", async (context) => {
@@ -148,6 +159,7 @@ test("default CORS allows the deployed Vercel origin and local Vite origins", as
     [true, [
       "https://trust-vault-cocl.vercel.app",
       "https://trust-vault-prn7.vercel.app",
+      "https://trustvault-sage-phi.vercel.app",
     ]],
     [false, ["http://127.0.0.1:5173", "http://localhost:5173"]],
   ]) {

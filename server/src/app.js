@@ -146,6 +146,7 @@ function createApp({
     ? [
       "https://trust-vault-cocl.vercel.app",
       "https://trust-vault-prn7.vercel.app",
+      "https://trustvault-sage-phi.vercel.app",
     ]
     : ["http://127.0.0.1:5173", "http://localhost:5173"];
   const allowedOrigins = normalizeAllowedOrigins(
@@ -155,8 +156,8 @@ function createApp({
   app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
   app.use(helmet());
-  app.use(express.json({ limit: "16kb" }));
   app.use(createCorsAndOriginMiddleware(allowedOrigins));
+  app.use(express.json({ limit: "16kb" }));
   app.use(session({
     name: SESSION_COOKIE_NAME,
     secret: sessionSecret,
