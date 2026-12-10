@@ -239,7 +239,7 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
   const firstLogin = await firstLoginResponse.json();
   const firstCookie = cookieFrom(firstLoginResponse);
   assert.match(firstLoginResponse.headers.get("set-cookie"), /HttpOnly/i);
-  assert.match(firstLoginResponse.headers.get("set-cookie"), /SameSite=Lax/i);
+  assert.match(firstLoginResponse.headers.get("set-cookie"), /SameSite=None/i);
   assert.match(firstLoginResponse.headers.get("set-cookie"), /Secure/i);
   assert.equal("passwordHash" in firstLogin.user, false);
 

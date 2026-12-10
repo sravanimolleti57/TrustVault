@@ -52,14 +52,28 @@ test("health endpoint returns status and baseline security headers", async (cont
   assert.equal(JSON.stringify(unavailableBody).includes("credentials"), false);
 });
 
-test("production session cookies use Secure, HttpOnly, and SameSite=Lax", () => {
+test("production session cookies allow cross-origin credentialed API calls securely", () => {
   assert.deepEqual(createSessionCookieOptions(true), {
     httpOnly: true,
     secure: true,
-    sameSite: "lax",
+    sameSite: "none",
     path: "/",
     maxAge: 12 * 60 * 60 * 1000,
   });
+});
+
+test("configured trusted proxy hop count is applied by Express", () => {
+  const app = createApp({
+    client: {},
+    db: {},
+    loginLimiter: new RateLimiterMemory({ points: 5, duration: 900 }),
+    sessionStore: new session.MemoryStore(),
+    sessionSecret: "proxy-test-session-secret-with-more-than-32-bytes",
+    production: true,
+    trustedProxyHops: 1,
+  });
+
+  assert.equal(app.get("trust proxy"), 1);
 });
 
 test("CORS allowlist rejects wildcard origins", () => {
@@ -89,7 +103,7 @@ test("configured frontend origin receives credentialed CORS and preflight suppor
     headers: {
       Origin: frontendOrigin,
       "Access-Control-Request-Method": "POST",
-      "Access-Control-Request-Headers": "content-type, x-csrf-token",
+      "Access-Control-Request-Headers": "authorization, content-type, x-csrf-token",
     },
   });
   assert.equal(preflight.status, 204);
@@ -97,6 +111,7 @@ test("configured frontend origin receives credentialed CORS and preflight suppor
   assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
   assert.match(preflight.headers.get("access-control-allow-methods"), /\bPOST\b/);
   assert.match(preflight.headers.get("access-control-allow-headers"), /X-CSRF-Token/i);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /Authorization/i);
 
   const unauthorized = await fetch(`${url}/api/auth/me`, {
     headers: { Origin: frontendOrigin },
@@ -126,4 +141,45 @@ test("configured frontend origin receives credentialed CORS and preflight suppor
   assert.deepEqual(await rejectedMutation.json(), {
     error: "Cross-origin request rejected",
   });
+});
+
+test("default CORS allows the deployed Vercel origin and local Vite origins", async (context) => {
+  for (const [production, origins] of [
+    [true, [
+      "https://trust-vault-cocl.vercel.app",
+      "https://trust-vault-prn7.vercel.app",
+    ]],
+    [false, ["http://127.0.0.1:5173", "http://localhost:5173"]],
+  ]) {
+    const app = createApp({
+      client: {},
+      db: {},
+      loginLimiter: new RateLimiterMemory({ points: 5, duration: 900 }),
+      sessionStore: new session.MemoryStore(),
+      sessionSecret: "default-cors-test-session-secret-with-more-than-32-bytes",
+      production,
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    context.after(() => new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    }));
+
+    for (const origin of origins) {
+      const response = await fetch(
+        `http://127.0.0.1:${server.address().port}/api/auth/login`,
+        {
+          method: "OPTIONS",
+          headers: {
+            Origin: origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization, content-type",
+          },
+        },
+      );
+      assert.equal(response.status, 204, `expected CORS for ${origin}`);
+      assert.equal(response.headers.get("access-control-allow-origin"), origin);
+      assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+    }
+  }
 });

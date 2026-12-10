@@ -16,16 +16,22 @@ async function start() {
   const trustedProxyAddresses = (
     process.env.TRUSTED_PROXY_ADDRESSES || (production ? "loopback" : "")
   ).split(",").map((address) => address.trim()).filter(Boolean);
-  const allowedOrigins = (
-    process.env.CORS_ALLOWED_ORIGINS ??
-      (production ? "" : "http://127.0.0.1:5173")
-  ).split(",").map((origin) => origin.trim()).filter(Boolean);
+  const proxyHopsSetting = process.env.TRUSTED_PROXY_HOPS?.trim();
+  const trustedProxyHops = proxyHopsSetting
+    ? Number(proxyHopsSetting)
+    : undefined;
+  const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS
+    ?.split(",").map((origin) => origin.trim()).filter(Boolean);
 
   if (!mongoUri || !dbName) {
     throw new Error("MONGODB_URI and MONGODB_DB_NAME must be configured");
   }
   if (typeof sessionSecret !== "string" || Buffer.byteLength(sessionSecret, "utf8") < 32) {
     throw new Error("SESSION_SECRET must contain at least 32 bytes");
+  }
+  if (trustedProxyHops !== undefined &&
+    (!Number.isSafeInteger(trustedProxyHops) || trustedProxyHops < 0)) {
+    throw new Error("TRUSTED_PROXY_HOPS must be a non-negative integer");
   }
 
   const client = new MongoClient(mongoUri);
@@ -61,6 +67,7 @@ async function start() {
       sessionSecret,
       production,
       trustedProxyAddresses,
+      trustedProxyHops,
       allowedOrigins,
       documentStorageDirectory: process.env.DOCUMENT_STORAGE_DIR,
     });

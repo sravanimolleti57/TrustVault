@@ -20,7 +20,12 @@ const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const CORS_METHODS = ["GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS"];
 const CORS_METHOD_SET = new Set(CORS_METHODS);
-const CORS_HEADERS = ["Content-Type", "X-CSRF-Token", "X-Requested-With"];
+const CORS_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "X-CSRF-Token",
+  "X-Requested-With",
+];
 const CORS_HEADER_SET = new Set(CORS_HEADERS.map((header) => header.toLowerCase()));
 
 function normalizeAllowedOrigins(origins) {
@@ -108,7 +113,7 @@ function createSessionCookieOptions(production) {
   return {
     httpOnly: true,
     secure: production,
-    sameSite: "lax",
+    sameSite: production ? "none" : "lax",
     path: "/",
     maxAge: SESSION_MAX_AGE_MS,
   };
@@ -123,6 +128,7 @@ function createApp({
   production,
   documentStorageDirectory,
   trustedProxyAddresses = production ? ["loopback"] : [],
+  trustedProxyHops,
   allowedOrigins: configuredAllowedOrigins,
 }) {
   if (!client || !db || !loginLimiter || !sessionStore) {
@@ -134,15 +140,19 @@ function createApp({
 
   const app = express();
   const cookieOptions = createSessionCookieOptions(Boolean(production));
+  const trustProxy = trustedProxyHops ??
+    (trustedProxyAddresses.length > 0 ? trustedProxyAddresses : false);
+  const defaultAllowedOrigins = production
+    ? [
+      "https://trust-vault-cocl.vercel.app",
+      "https://trust-vault-prn7.vercel.app",
+    ]
+    : ["http://127.0.0.1:5173", "http://localhost:5173"];
   const allowedOrigins = normalizeAllowedOrigins(
-    configuredAllowedOrigins ??
-      (production ? [] : ["http://127.0.0.1:5173"]),
+    [...defaultAllowedOrigins, ...(configuredAllowedOrigins ?? [])],
   );
 
-  app.set(
-    "trust proxy",
-    trustedProxyAddresses.length > 0 ? trustedProxyAddresses : false,
-  );
+  app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(express.json({ limit: "16kb" }));

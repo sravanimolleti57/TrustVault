@@ -1,3 +1,5 @@
+import { apiUrl } from "./baseUrl.js";
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -35,7 +37,7 @@ async function request(path, { method = "GET", body } = {}) {
     headers["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers,
     credentials: "include",

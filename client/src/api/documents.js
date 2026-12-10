@@ -1,7 +1,8 @@
 import { ApiError, parseApiResponse } from "./auth.js";
+import { apiUrl } from "./baseUrl.js";
 
 async function documentRequest(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     ...options,
     credentials: "include",
   });
@@ -42,7 +43,7 @@ export const documentsApi = {
   ),
   download: async (id) => {
     const response = await fetch(
-      `/api/documents/${encodeURIComponent(id)}/content`,
+      apiUrl(`/api/documents/${encodeURIComponent(id)}/content`),
       { credentials: "include" },
     );
     if (!response.ok) {

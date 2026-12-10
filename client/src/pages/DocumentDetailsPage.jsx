@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api/auth.js";
+import { apiUrl } from "../api/baseUrl.js";
 import { documentsApi } from "../api/documents.js";
 import DocumentTypeIcon from "../components/DocumentTypeIcon.jsx";
 
@@ -115,7 +116,7 @@ export default function DocumentDetailsPage() {
           <div className="d-flex flex-wrap gap-2">
             <a
               className="btn btn-outline-primary flex-fill"
-              href={`/api/documents/${encodeURIComponent(id)}/view`}
+              href={apiUrl(`/api/documents/${encodeURIComponent(id)}/view`)}
               target="_blank"
               rel="noopener noreferrer"
             >

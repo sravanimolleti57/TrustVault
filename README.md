@@ -9,7 +9,7 @@ TrustVault is a private document application being developed for the SnovaSys ha
 - Database and sessions: MongoDB Atlas, MongoDB-backed `express-session` store
 - Authentication: bcrypt password hashing, input validation, persistent login rate limiting
 - Document storage: private persistent filesystem storage with MongoDB metadata and owner-scoped access
-- Target deployment: Render web service with a persistent private disk, backed by MongoDB Atlas
+- Target deployment: Vercel static frontend and Render API with a persistent private disk, backed by MongoDB Atlas
 
 ## Requirements
 
@@ -40,11 +40,13 @@ The Vite development server is available at `http://127.0.0.1:5173` and proxies 
 | `PORT` | No | Express port; defaults to `3000`. |
 | `NODE_ENV` | Production | Set to `production` in deployment to enable secure cookies and the loopback proxy default. |
 | `TRUSTED_PROXY_ADDRESSES` | No | Comma-separated trusted reverse-proxy IPs/CIDRs. Production defaults to `loopback`; configure actual remote proxy addresses and require the proxy to sanitize forwarded headers before deployment. Untrusted forwarded headers are ignored. |
-| `CORS_ALLOWED_ORIGINS` | No | Comma-separated exact browser origins allowed to call the API with credentials. Development defaults to `http://127.0.0.1:5173`; configure production frontend origins explicitly, without paths or wildcard values. |
+| `TRUSTED_PROXY_HOPS` | No | Optional fixed proxy-hop count, for deployments such as Render where the proxy topology is fixed. Use `1` only when the platform sanitizes forwarded headers and requests pass through exactly one proxy. This takes precedence over `TRUSTED_PROXY_ADDRESSES`. |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated exact browser origins allowed to call the API with credentials. Production defaults include `https://trust-vault-cocl.vercel.app` and `https://trust-vault-prn7.vercel.app`; development defaults include `http://127.0.0.1:5173` and `http://localhost:5173`. Configure additional production origins explicitly, without paths or wildcard values. |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection URI. |
 | `MONGODB_DB_NAME` | Yes | Exact MongoDB database name. The URI in `.env` does not specify a database path; use the existing project database name `TrustVault` exactly, including case. |
 | `SESSION_SECRET` | Yes | At least 32 bytes; generate a unique value and keep it out of source control. |
 | `DOCUMENT_STORAGE_DIR` | No | Private document storage directory. Defaults to `server/private-storage`; must not be inside the frontend, `public`, or `static` directories. |
+| `VITE_API_URL` | Vercel | Public HTTPS API origin, e.g. `https://your-api.onrender.com` (optionally ending in `/api`). Vite embeds it at build time. Leave it empty locally to use the Vite proxy. |
 
 `.env` is ignored by Git. `.env.example` contains variable names only; never commit credentials or real secrets.
 
@@ -77,8 +79,8 @@ Passwords must be at least 12 characters and no more than bcrypt's 72-byte input
 ## Security architecture and current status
 
 - Passwords are hashed with bcrypt (cost 12); only the hash is stored and it is never returned by the API.
-- Sessions use `express-session` with the MongoDB-backed `connect-mongo` store, a 12-hour lifetime, and a required environment-provided secret. Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
-- Every unsafe HTTP method requires a valid `Origin` matching the API origin or an exact `CORS_ALLOWED_ORIGINS` entry; missing, `null`, malformed, and untrusted origins receive `403`. Credentialed CORS responses reflect only trusted origins, and preflight methods/headers are explicitly restricted. The development Vite proxy changes the upstream `Host`, so its browser origin must be configured; `SameSite=Lax` remains defense in depth.
+- Sessions use `express-session` with the MongoDB-backed `connect-mongo` store, a 12-hour lifetime, and a required environment-provided secret. Cookies are `HttpOnly`; production cookies use `SameSite=None; Secure` for the separately hosted Vercel frontend and Render API.
+- Every unsafe HTTP method requires a valid `Origin` matching the API origin or an exact `CORS_ALLOWED_ORIGINS` entry; missing, `null`, malformed, and untrusted origins receive `403`. Credentialed CORS responses reflect only trusted origins, and preflight methods/headers are explicitly restricted. The development Vite proxy changes the upstream `Host`, so its browser origin must be configured; production permits only exact frontend origins.
 - Login regenerates the session ID before assigning the server-verified user ID. Authenticated requests reload the user and role from MongoDB; client-provided IDs and roles are not trusted. New accounts always receive the `user` role. Admin elevation is out-of-band; the registration API cannot create admins.
 - Login attempts are limited to five per IP per 15 minutes using MongoDB-backed counters. Store failures fail closed rather than bypassing the limiter.
 - Every successful login, upload, share or permission change, revoke, inline content view, and download creates exactly one audit event. Entries have a UUID event ID, server-generated timestamp, authenticated actor, action, nullable document ID, non-sensitive event metadata, previous hash, and current hash. Request bodies cannot set audit actors or timestamps.
@@ -117,4 +119,38 @@ The authentication, document, sharing, audit, dashboard, and Phase 8 security in
 
 ## Deployment
 
-Deployment is not configured. Render is the intended host because its web services can use persistent disks; MongoDB Atlas supplies the database and session store. Set `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DB_NAME`, `SESSION_SECRET`, and `DOCUMENT_STORAGE_DIR` through the host's environment settings. Mount the document directory on a persistent private disk, outside all public/static roots. The Express server does not serve the built client, and this is not yet a complete production deployment. Never expose the private-storage mount through static-file serving or a public bucket.
+### Deploy the API on Render
+
+Create a **Node web service** from the repository root in Render. Use:
+
+- Build command: `npm ci`
+- Start command: `npm run start --workspace @trustvault/server`
+- Health check path: `/api/health`
+- Node version: 22 or newer
+- A paid service plan with a persistent disk mounted at `/var/data/trustvault`
+
+Set these Render environment variables in the dashboard (never commit their values):
+
+| Variable | Value |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `MONGODB_URI` | MongoDB Atlas replica-set connection string |
+| `MONGODB_DB_NAME` | `TrustVault` |
+| `SESSION_SECRET` | A new random secret of at least 32 bytes |
+| `DOCUMENT_STORAGE_DIR` | `/var/data/trustvault` |
+| `TRUSTED_PROXY_HOPS` | `1` for Render's single sanitized proxy hop |
+| `CORS_ALLOWED_ORIGINS` | Optional comma-separated exact origins; the deployed Vercel origin is allowed by default. Include local origins only if intentionally needed on the production API. |
+
+Render supplies `PORT`; do not set it manually. Make sure the MongoDB Atlas network access list permits the Render service to connect. The health check must return `200` with `database: "connected"` before configuring the frontend.
+
+### Deploy the frontend on Vercel
+
+Import the same repository into Vercel and keep the **project root at the repository root**. [`vercel.json`](./vercel.json) configures the workspace install/build commands, Vite output directory, and React Router SPA fallback. Add this Vercel environment variable for **Production** (and Preview only if you separately allow that exact preview origin in Render):
+
+| Variable | Value |
+| --- | --- |
+| `VITE_API_URL` | `https://your-api.onrender.com` (or `https://your-api.onrender.com/api`) |
+
+Redeploy after setting or changing the variable because Vite embeds it during the build. Do not put database credentials or session secrets in any `VITE_` variable. Production API requests use credentialed HTTPS; the backend sets `Secure; SameSite=None` cookies and allows only the configured exact frontend origin. For browsers that block third-party cookies, use custom frontend/API domains under the same registrable domain (for example, `app.example.com` and `api.example.com`) and set the exact frontend origin in `CORS_ALLOWED_ORIGINS`.
+
+After both services deploy, verify `https://your-api.onrender.com/api/health` reports a connected database, then test registration/sign-in on the Vercel URL. Document uploads are stored only under the Render disk mount; never expose that directory through static-file serving or a public bucket.
