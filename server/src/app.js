@@ -34,18 +34,20 @@ function normalizeAllowedOrigins(origins) {
   }
 
   return new Set(origins.map((origin) => {
+    const value = typeof origin === "string" ? origin.trim() : origin;
     let parsed;
     try {
-      parsed = new URL(origin);
+      parsed = new URL(value);
     } catch {
       throw new Error(`Invalid CORS origin: ${origin}`);
     }
 
     if (!["http:", "https:"].includes(parsed.protocol) ||
-      parsed.origin !== origin || parsed.username || parsed.password) {
+      parsed.hostname.includes("*") || parsed.pathname !== "/" ||
+      parsed.search || parsed.hash || parsed.username || parsed.password) {
       throw new Error(`Invalid CORS origin: ${origin}`);
     }
-    return origin;
+    return parsed.origin;
   }));
 }
 
@@ -155,8 +157,8 @@ function createApp({
 
   app.set("trust proxy", trustProxy);
   app.disable("x-powered-by");
-  app.use(helmet());
   app.use(createCorsAndOriginMiddleware(allowedOrigins));
+  app.use(helmet());
   app.use(express.json({ limit: "16kb" }));
   app.use(session({
     name: SESSION_COOKIE_NAME,

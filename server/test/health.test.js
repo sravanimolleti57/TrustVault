@@ -78,6 +78,17 @@ test("configured trusted proxy hop count is applied by Express", () => {
 
 test("CORS allowlist rejects wildcard origins", () => {
   assert.throws(() => normalizeAllowedOrigins(["*"]), /Invalid CORS origin/);
+  assert.throws(
+    () => normalizeAllowedOrigins(["https://*.vercel.app"]),
+    /Invalid CORS origin/,
+  );
+});
+
+test("CORS origin normalization accepts a trailing slash", () => {
+  assert.deepEqual(
+    normalizeAllowedOrigins(["https://trustvault-sage-phi.vercel.app/"]),
+    new Set(["https://trustvault-sage-phi.vercel.app"]),
+  );
 });
 
 test("configured frontend origin receives credentialed CORS and preflight support", async (context) => {
