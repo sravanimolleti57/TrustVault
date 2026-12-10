@@ -18,7 +18,7 @@ const { createAuditRouter } = require("./audit/routes");
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const CORS_METHODS = ["GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS"];
+const CORS_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const CORS_METHOD_SET = new Set(CORS_METHODS);
 const CORS_HEADERS = [
   "Authorization",
@@ -144,13 +144,15 @@ function createApp({
   const cookieOptions = createSessionCookieOptions(Boolean(production));
   const trustProxy = trustedProxyHops ??
     (trustedProxyAddresses.length > 0 ? trustedProxyAddresses : false);
-  const defaultAllowedOrigins = production
-    ? [
-      "https://trust-vault-cocl.vercel.app",
-      "https://trust-vault-prn7.vercel.app",
-      "https://trustvault-sage-phi.vercel.app",
-    ]
-    : ["http://127.0.0.1:5173", "http://localhost:5173"];
+  const defaultAllowedOrigins = [
+    "https://trustvault-sage-phi.vercel.app",
+    ...(production
+      ? [
+        "https://trust-vault-cocl.vercel.app",
+        "https://trust-vault-prn7.vercel.app",
+      ]
+      : ["http://127.0.0.1:5173", "http://localhost:5173"]),
+  ];
   const allowedOrigins = normalizeAllowedOrigins(
     [...defaultAllowedOrigins, ...(configuredAllowedOrigins ?? [])],
   );

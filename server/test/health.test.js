@@ -121,6 +121,7 @@ test("configured frontend origin receives credentialed CORS and preflight suppor
   assert.equal(preflight.headers.get("access-control-allow-origin"), frontendOrigin);
   assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
   assert.match(preflight.headers.get("access-control-allow-methods"), /\bPOST\b/);
+  assert.match(preflight.headers.get("access-control-allow-methods"), /\bPUT\b/);
   assert.match(preflight.headers.get("access-control-allow-headers"), /X-CSRF-Token/i);
   assert.match(preflight.headers.get("access-control-allow-headers"), /Authorization/i);
 
@@ -172,7 +173,11 @@ test("default CORS allows the deployed Vercel origin and local Vite origins", as
       "https://trust-vault-prn7.vercel.app",
       "https://trustvault-sage-phi.vercel.app",
     ]],
-    [false, ["http://127.0.0.1:5173", "http://localhost:5173"]],
+    [false, [
+      "https://trustvault-sage-phi.vercel.app",
+      "http://127.0.0.1:5173",
+      "http://localhost:5173",
+    ]],
   ]) {
     const app = createApp({
       client: {},
@@ -205,4 +210,37 @@ test("default CORS allows the deployed Vercel origin and local Vite origins", as
       assert.equal(response.headers.get("access-control-allow-credentials"), "true");
     }
   }
+});
+
+test("the Vercel production origin stays allowed when an origin override is set", async (context) => {
+  const app = createApp({
+    client: {},
+    db: {},
+    loginLimiter: new RateLimiterMemory({ points: 5, duration: 900 }),
+    sessionStore: new session.MemoryStore(),
+    sessionSecret: "configured-cors-test-session-secret-with-more-than-32-bytes",
+    production: true,
+    allowedOrigins: ["https://another-frontend.example"],
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+
+  const frontendOrigin = "https://trustvault-sage-phi.vercel.app";
+  const response = await fetch(
+    `http://127.0.0.1:${server.address().port}/api/auth/login`,
+    {
+      method: "OPTIONS",
+      headers: {
+        Origin: frontendOrigin,
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "authorization, content-type",
+      },
+    },
+  );
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("access-control-allow-origin"), frontendOrigin);
+  assert.match(response.headers.get("access-control-allow-methods"), /\bPUT\b/);
 });
