@@ -263,6 +263,16 @@ test("registration, login, audit, persistent sessions, logout, and login limits"
   assert.equal(firstProfileResponse.status, 200);
   assert.equal((await firstProfileResponse.json()).user.role, "user");
 
+  const firstDashboardResponse = await request(runningServer, "/api/dashboard", {
+    cookie: firstCookie,
+  });
+  assert.equal(firstDashboardResponse.status, 200);
+  assert.deepEqual(await firstDashboardResponse.json(), {
+    ownedDocuments: 0,
+    documentsSharedWithOthers: 0,
+    documentsSharedWithMe: 0,
+  });
+
   const secondLoginResponse = await request(runningServer, "/api/auth/login", {
     method: "POST",
     cookie: firstCookie,
